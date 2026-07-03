@@ -156,25 +156,25 @@ func (a *Agent) RunLoop(ctx context.Context, instruction string, msgCh chan<- te
 	return nil
 }
 
-// classifyIntent uses strict chat heuristics first; optional LLM when configured.
+// classifyIntent uses the 3-layer funnel: rules → context → LLM (only if needed).
+// This minimizes unnecessary LLM calls for clear-cut inputs.
 func (a *Agent) classifyIntent(ctx context.Context, instruction string, msgCh chan<- tea.Msg) IntentClass {
 	if commands.IsBuiltin(instruction) {
 		return IntentChat
 	}
-	// Follow-ups after code work always enter the task pipeline (unless pure greeting).
-	if a.hasPriorCodeActivity() && !isPureGreeting(instruction) {
-		return IntentCodeMod
+
+	// Layer 1+2: Rule-based + context-aware classification (no LLM cost)
+	result := a.ClassifyWithFunnel(instruction)
+	if result.Confidence >= confidenceHigh {
+		return result.Intent
 	}
-	if looksLikeCodeMod(instruction) {
-		return IntentCodeMod
-	}
-	if looksLikeSimpleChat(instruction) {
-		return IntentChat
-	}
-	if a.classifier != nil && a.pipelineOpts.UseLLMClassifier {
+
+	// Layer 3: LLM classification (only when funnel is inconclusive)
+	if a.classifier != nil && a.pipelineOpts.UseLLMClassifier && result.Confidence < confidenceMedium {
 		return a.classifier.Classify(ctx, instruction)
 	}
-	return IntentCodeMod
+
+	return result.Intent
 }
 
 // assessProjectLayout decides minimal vs DDD structure for a new workspace.
@@ -407,7 +407,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 
 		allApproved := true
 		llmFinishReason := resp.FinishReason
-		for _, tc := range toolCalls {
+		for i, tc := range toolCalls {
 			msgCh <- ToolCallMsg{
 				Name:      tc.Name,
 				Args:      tc.Arguments,
@@ -651,6 +651,8 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 						continue
 					}
 				case <-ctx.Done():
+					a.recordInterruptedToolCalls(toolCalls[i:])
+					a.SaveInterruptCheckpoint(turn)
 					return ctx.Err()
 				}
 

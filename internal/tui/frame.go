@@ -36,6 +36,7 @@ func (m *model) buildChromeContent(w int, scrollH int, scrollHint string) string
 	}
 	working := m.isWorking()
 	var b strings.Builder
+	b.WriteString("\n")
 	b.WriteString(m.input.View(working, m.turns.Count() > 0, w))
 	b.WriteString("\n")
 	b.WriteString(components.FooterBar(
@@ -122,37 +123,49 @@ func (m *model) renderFrame(layout viewLayout) string {
 }
 
 // assembleFrame builds the full view: fixed header, fixed chrome, only middle scrolls.
+//
+// Fast path: render once with the pre-computed layout. Only iterate if the
+// rendered output disagrees with the budget (rare, e.g. very narrow terminal).
+// The old 48-iteration loop with a full re-render on every pass caused measurable
+// CPU cost on every View() call; the new approach renders at most twice.
 func (m *model) assembleFrame() string {
 	width := m.layoutWidth()
 	h := m.effectiveHeight()
 	layout := m.computeViewLayout()
 
-	for attempt := 0; attempt < 48; attempt++ {
-		lines := m.renderFrameLines(layout, width)
-		switch {
-		case len(lines) == h:
-			return strings.Join(lines, "\n")
-		case len(lines) < h:
-			lines = fitLines(lines, h)
-			return strings.Join(lines, "\n")
-		default:
-			overflow := len(lines) - h
-			layout.scrollH -= overflow
-			if layout.scrollH < 1 {
-				layout.scrollH = 1
-			}
-			layout.chromeH = m.measureChromeLines(layout.scrollH)
-			maxScroll := h - layout.headerH - layout.chromeH
-			if maxScroll < 1 {
-				maxScroll = 1
-			}
-			if layout.scrollH > maxScroll {
-				layout.scrollH = maxScroll
-			}
-		}
+	// First attempt — render with the computed layout.
+	lines := m.renderFrameLines(layout, width)
+	switch {
+	case len(lines) == h:
+		return strings.Join(lines, "\n")
+	case len(lines) < h:
+		return strings.Join(fitLines(lines, h), "\n")
 	}
 
-	lines := m.renderFrameLines(layout, width)
+	// Overflow: shrink scroll band and re-render once.
+	overflow := len(lines) - h
+	layout.scrollH -= overflow
+	if layout.scrollH < 1 {
+		layout.scrollH = 1
+	}
+	layout.chromeH = m.measureChromeLines(layout.scrollH)
+	maxScroll := h - layout.headerH - layout.chromeH
+	if maxScroll < 1 {
+		maxScroll = 1
+	}
+	if layout.scrollH > maxScroll {
+		layout.scrollH = maxScroll
+	}
+
+	lines = m.renderFrameLines(layout, width)
+	switch {
+	case len(lines) == h:
+		return strings.Join(lines, "\n")
+	case len(lines) < h:
+		return strings.Join(fitLines(lines, h), "\n")
+	}
+
+	// Still overflowing after two renders — clip without another full re-render.
 	lines = preserveHeaderChrome(lines, layout, h)
 	frame := strings.Join(lines, "\n")
 	return m.enforceFrameBounds(frame, layout, width, h)

@@ -50,9 +50,8 @@ func (m *model) scrollHintForLayout(scrollH int) string {
 	return m.turns.ScrollHint(scrollH, ex.prefix, ex.suffix)
 }
 
-// measureChromeLines counts input + footer rows using worst-case scroll hint when
-// the middle band can scroll or the user has scrolled up, so chrome height stays
-// stable while scrolling.
+// measureChromeLines counts input + footer rows. Uses worst-case scroll hint
+// when there are turns (avoids calling CombinedLines which re-renders all turns).
 func (m *model) measureChromeLines(scrollH int) int {
 	if m.inDialog() {
 		return 0
@@ -62,10 +61,7 @@ func (m *model) measureChromeLines(scrollH int) int {
 	}
 	hint := ""
 	if m.turns.Count() > 0 {
-		ex := m.scrollExtras()
-		if len(m.turns.CombinedLines(ex.prefix, ex.suffix)) > scrollH || !m.turns.AtBottom() {
-			hint = worstScrollHint
-		}
+		hint = worstScrollHint
 	}
 	return visualLineCount(m.buildChromeContent(m.layoutWidth(), scrollH, hint))
 }
@@ -83,19 +79,11 @@ func (m *model) computeViewLayout() viewLayout {
 		return viewLayout{headerH: headerH, scrollH: scrollH}
 	}
 
-	scrollH := 3
-	for i := 0; i < 6; i++ {
-		chromeH := m.measureChromeLines(scrollH)
-		next := h - headerH - chromeH
-		if next < 3 {
-			next = 3
-		}
-		if next == scrollH {
-			return viewLayout{headerH: headerH, scrollH: scrollH, chromeH: chromeH}
-		}
-		scrollH = next
+	chromeH := m.measureChromeLines(h)
+	scrollH := h - headerH - chromeH
+	if scrollH < 3 {
+		scrollH = 3
 	}
-	chromeH := m.measureChromeLines(scrollH)
 	return viewLayout{headerH: headerH, scrollH: scrollH, chromeH: chromeH}
 }
 

@@ -10,6 +10,9 @@ var vagueTaskPatterns = []*regexp.Regexp{
 	regexp.MustCompile(`(?i)finish\s+(the\s+)?(remaining|unfinished|pending)\s*(work|tasks?)?`),
 	regexp.MustCompile(`(?i)resume\s+(the\s+)?(previous\s+)?(work|tasks?|session)`),
 	regexp.MustCompile(`(?i)complete\s+(the\s+)?(remaining|unfinished|pending)\s*(work|tasks?)?`),
+	regexp.MustCompile(`(?i)await\s+(specific\s+)?(instructions|input|feedback|direction)`),
+	regexp.MustCompile(`(?i)wait\s+(for\s+)?(user|instructions|input|feedback|direction)`),
+	regexp.MustCompile(`(?i)proceed\s+(with|based\s+on)\s+(user|instructions|input)`),
 	regexp.MustCompile(`继续(完成|做|处理)?\s*(未完成的?|剩下的?|原有)?\s*(任务|工作)?`),
 	regexp.MustCompile(`未完成(的)?任务`),
 	regexp.MustCompile(`接着(做|完成|处理)?\s*(未完成的?|剩下的?)?\s*(任务|工作)?`),
@@ -162,6 +165,11 @@ func refineTaskPlan(tasks []Task, instruction string, cp *Checkpoint) []Task {
 		if len(impl) == 1 && vagueCount == 1 {
 			if concrete != "" && !isVagueTaskDescription(concrete) {
 				impl[0].Description = concrete
+			} else {
+				// Single vague task with no concrete instruction: mark it read-only
+				// so it won't fail on "expected at least 1 write/edit ops"
+				c := TaskContract{MinWriteOps: 0, MinReadOps: 0}
+				impl[0].Contract = &c
 			}
 		} else {
 			filtered := make([]Task, 0, len(impl))
@@ -174,6 +182,12 @@ func refineTaskPlan(tasks []Task, instruction string, cp *Checkpoint) []Task {
 				impl = filtered
 			} else if concrete != "" && !isVagueTaskDescription(concrete) {
 				impl = []Task{{ID: "1", Description: concrete}}
+			} else {
+				// All tasks vague, no concrete instruction: mark all read-only
+				for i := range impl {
+					c := TaskContract{MinWriteOps: 0, MinReadOps: 0}
+					impl[i].Contract = &c
+				}
 			}
 		}
 	}

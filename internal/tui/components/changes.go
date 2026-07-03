@@ -66,10 +66,12 @@ func (t *Turn) RecordFileChange(fc FileChange) {
 		if t.fileChanges[i].Path == fc.Path {
 			t.fileChanges[i].Added += fc.Added
 			t.fileChanges[i].Removed += fc.Removed
+			t.markDirty()
 			return
 		}
 	}
 	t.fileChanges = append(t.fileChanges, fc)
+	t.markDirty()
 }
 
 func (t *Turn) FileChanges() []FileChange {

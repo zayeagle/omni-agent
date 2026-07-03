@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -119,16 +120,31 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 		}
 	}
 	if cp != nil && cp.Phase != CheckpointDone && cp.Interrupted {
+		// Use LLM to accurately classify the user's follow-up intent
 		mode := d.agent.consumeFollowUpMode()
 		if mode == FollowUpUnknown {
 			mode = FollowUpContinue
 		}
+		// Override heuristic with LLM classification when the user provides
+		// a non-trivial follow-up message (not just "继续" / empty)
+		if mode != FollowUpContinue || !isObviousContinue(instruction) {
+			progress := formatCheckpointProgress(cp)
+			originalInstr := cp.Instruction
+			if strings.TrimSpace(originalInstr) == "" {
+				originalInstr = instruction
+			}
+			llmMode := ClassifyFollowUpWithLLM(ctx, d.agent.provider, originalInstr, progress, instruction, d.agent.retryConfig)
+			if llmMode != FollowUpUnknown {
+				mode = llmMode
+			}
+			d.agent.logRun("dispatch", "follow-up classified: heuristic=%s llm=%s final=%s", ClassifyFollowUpIntent(instruction), llmMode, mode)
+		}
 		cp.Interrupted = false
 		d.checkpointSave(cp)
 		if len(cp.Tasks) > 0 {
-			instr := cp.Instruction
-			if strings.TrimSpace(instr) == "" {
-				instr = instruction
+			originalInstr := cp.Instruction
+			if strings.TrimSpace(originalInstr) == "" {
+				originalInstr = instruction
 			}
 			switch mode {
 			case FollowUpContinue:
@@ -137,9 +153,12 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 						len(cp.Results), len(cp.Tasks)),
 					Done: true,
 				}
-				return d.dispatchWithCheckpoint(ctx, instr, cp, msgCh)
-			case FollowUpReplanLight, FollowUpReplanFull:
-				return d.dispatchWithReplan(ctx, instr, cp, mode, msgCh)
+				return d.dispatchWithCheckpoint(ctx, originalInstr, cp, msgCh)
+			case FollowUpReplanLight:
+				merged := mergeInstructions(originalInstr, instruction)
+				return d.dispatchWithReplan(ctx, merged, cp, mode, msgCh)
+			case FollowUpReplanFull:
+				return d.dispatchWithReplan(ctx, instruction, cp, mode, msgCh)
 			}
 		}
 		d.checkpointClear()
@@ -175,14 +194,22 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 
 	acceptancePlan := d.agent.ensureAcceptancePlan(ctx, instruction)
 
-	// Fresh start: decompose then execute
-	tasks, err := d.Plan(ctx, instruction)
-	if err != nil {
-		msgCh <- StreamChunkMsg{
-			Content: fmt.Sprintf("Decomposition failed (%v), falling back to sequential execution.", err),
-			Done:    true,
+	// Layer 1+2 funnel check: skip LLM planning for simple single-purpose tasks
+	var tasks []Task
+	if d.agent.ShouldSkipLLMPlan(instruction) {
+		tasks = []Task{{ID: "1", Description: instruction}}
+		tasks = ensureVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session)
+		d.agent.logRun("dispatch", "funnel: skipped LLM plan (simple task)")
+	} else {
+		var err error
+		tasks, err = d.Plan(ctx, instruction)
+		if err != nil {
+			msgCh <- StreamChunkMsg{
+				Content: fmt.Sprintf("Decomposition failed (%v), falling back to sequential execution.", err),
+				Done:    true,
+			}
+			return OutcomeNotHandled, err
 		}
-		return OutcomeNotHandled, err
 	}
 	tasks = refineTaskPlan(tasks, instruction, nil)
 	tasks = attachTaskContracts(tasks)
@@ -217,52 +244,14 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 	cp.Phase = CheckpointExecuting
 	d.checkpointSave(cp)
 
-	// One implementation task + auto verify: main agent implements, then verify-fix loop.
-	if len(implTasks) == 1 && verifyTask != nil {
-		msgCh <- StreamChunkMsg{Content: "Executing task, then build/test verification.", Done: true}
-		msgCh <- SubtaskMsg{TaskID: implTasks[0].ID, Status: "running", Label: implTasks[0].Description}
-		if err := d.agent.agentLoop(ctx, msgCh, true); err != nil {
-			return OutcomeNotHandled, err
-		}
-		if d.agent.state == StateError {
-			d.signalDispatchFailed(ctx, msgCh, instruction, nil, cp.Results, "implementation failed")
-			d.checkpointClearUnlessResumable(nil)
-			return OutcomeFailed, nil
-		}
-		if ok, why := validateSubTaskResult(implTasks[0], d.agent.session, d.agent.resolveVerifyDir(), d.agent.acceptanceStrict); !ok {
-			d.agent.signalTaskFailed(ctx, msgCh, fmt.Sprintf("task %s: %s", implTasks[0].ID, why), nil, nil)
-			d.checkpointClearUnlessResumable(nil)
-			return OutcomeFailed, nil
-		}
-		msgCh <- SubtaskMsg{TaskID: implTasks[0].ID, Status: "done", Label: implTasks[0].Description}
-		result := d.runVerificationTask(ctx, *verifyTask, msgCh)
-		projectDir := d.agent.resolveVerifyDir()
-		if result.Success {
-			var statuses []CriterionStatus
-			accepted := true
-			if d.agent.exitGateVerified && len(d.agent.lastAcceptanceStatuses) > 0 && allCriteriaMet(d.agent.lastAcceptanceStatuses) {
-				statuses = append([]CriterionStatus(nil), d.agent.lastAcceptanceStatuses...)
-			} else {
-				statuses, accepted = d.agent.driveUntilAccepted(ctx, msgCh, instruction, true, []TaskResult{result})
-			}
-			cp.CriteriaStatus = statuses
-			d.checkpointSave(cp)
-			if accepted {
-				d.agent.signalTaskComplete(ctx, msgCh, true, 1, projectDir, []TaskResult{result}, statuses)
-				d.checkpointClear()
-				return OutcomeSuccess, nil
-			}
-			d.agent.signalTaskFailed(ctx, msgCh, "could not complete task after autonomous recovery", statuses, []TaskResult{result})
-			d.checkpointClearUnlessResumable(statuses)
-			return OutcomeFailed, nil
-		}
-		d.agent.signalTaskFailed(ctx, msgCh, result.Error, nil, []TaskResult{result})
-		d.checkpointClearUnlessResumable(nil)
-		return OutcomeFailed, nil
+	// Serial execution path: when tasks form a linear dependency chain (or only 1 task),
+	// run them in the main agent loop. This preserves context between tasks and avoids
+	// the overhead of spawning sub-agents with fresh sessions.
+	if isLinearTaskChain(implTasks) && verifyTask != nil {
+		return d.dispatchSerial(ctx, instruction, implTasks, verifyTask, cp, msgCh)
 	}
 
-	err = d.executeTasksWithCheckpoint(ctx, cp, msgCh)
-	if err != nil {
+	if err := d.executeTasksWithCheckpoint(ctx, cp, msgCh); err != nil {
 		return OutcomeNotHandled, err
 	}
 	outcome := d.mergeResults(ctx, instruction, cp, msgCh)
@@ -270,6 +259,129 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 		d.checkpointClear()
 	}
 	return outcome, nil
+}
+
+// isObviousContinue returns true for empty or trivial continue messages that don't
+// need LLM classification (saves an LLM call for clear-cut cases).
+func isObviousContinue(msg string) bool {
+	s := strings.TrimSpace(msg)
+	if s == "" {
+		return true
+	}
+	lower := strings.ToLower(s)
+	return isContinuePhrase(s, lower)
+}
+
+// mergeInstructions combines the original instruction with a supplementary follow-up.
+// Used when the user adds new requirements after interrupt (FollowUpReplanLight).
+func mergeInstructions(original, followUp string) string {
+	original = strings.TrimSpace(original)
+	followUp = strings.TrimSpace(followUp)
+	if original == "" {
+		return followUp
+	}
+	if followUp == "" || isContinuePhrase(followUp, strings.ToLower(followUp)) {
+		return original
+	}
+	return original + "\n\n[Follow-up] " + followUp
+}
+
+// isLinearTaskChain reports whether impl tasks form a sequential chain where each
+// task depends on at most the previous one. When true, sub-agents are unnecessary —
+// the main agent can execute them serially with shared context.
+func isLinearTaskChain(implTasks []Task) bool {
+	if len(implTasks) <= 1 {
+		return true
+	}
+	sorted := sortTasksByID(implTasks)
+	for i, t := range sorted {
+		if i == 0 {
+			if len(t.DependsOn) > 0 {
+				return false
+			}
+			continue
+		}
+		if len(t.DependsOn) == 0 {
+			// No dependency = can run in parallel with others → not linear
+			return false
+		}
+		if len(t.DependsOn) > 1 {
+			return false
+		}
+		if t.DependsOn[0] != sorted[i-1].ID {
+			return false
+		}
+	}
+	return true
+}
+
+// dispatchSerial executes a linear chain of impl tasks in the main agent loop,
+// then runs verification. Preserves conversation context across tasks.
+func (d *TaskDispatcher) dispatchSerial(ctx context.Context, instruction string, implTasks []Task, verifyTask *Task, cp *Checkpoint, msgCh chan<- tea.Msg) (DispatchOutcome, error) {
+	completed := cp.CompletedTaskIDs()
+	d.agent.logRun("dispatch", "serial execution: %d tasks in main agent loop", len(implTasks))
+
+	for _, task := range implTasks {
+		if completed[task.ID] {
+			msgCh <- SubtaskMsg{TaskID: task.ID, Status: "done", Label: task.Description}
+			continue
+		}
+
+		msgCh <- SubtaskMsg{TaskID: task.ID, Status: "running", Label: task.Description}
+		d.agent.SetActiveSubtaskID(task.ID)
+
+		if err := d.agent.agentLoop(ctx, msgCh, true); err != nil {
+			return OutcomeNotHandled, err
+		}
+		if d.agent.state == StateError {
+			d.signalDispatchFailed(ctx, msgCh, instruction, nil, cp.Results, "task failed: "+task.Description)
+			d.checkpointClearUnlessResumable(nil)
+			return OutcomeFailed, nil
+		}
+
+		if ok, why := validateSubTaskResult(task, d.agent.session, d.agent.resolveVerifyDir(), d.agent.acceptanceStrict); !ok {
+			result := TaskResult{TaskID: task.ID, Success: false, Error: why}
+			cp.Results = append(cp.Results, result)
+			d.checkpointSave(cp)
+			d.agent.signalTaskFailed(ctx, msgCh, fmt.Sprintf("task %s: %s", task.ID, why), nil, nil)
+			d.checkpointClearUnlessResumable(nil)
+			return OutcomeFailed, nil
+		}
+
+		result := TaskResult{TaskID: task.ID, Success: true, Content: d.agent.session.LastAssistantContent()}
+		cp.Results = append(cp.Results, result)
+		d.checkpointSave(cp)
+		msgCh <- SubtaskMsg{TaskID: task.ID, Status: "done", Label: task.Description}
+	}
+
+	d.agent.SetActiveSubtaskID("")
+
+	verifyResult := d.runVerificationTask(ctx, *verifyTask, msgCh)
+	projectDir := d.agent.resolveVerifyDir()
+	allResults := append(cp.Results, verifyResult)
+
+	if verifyResult.Success {
+		var statuses []CriterionStatus
+		accepted := true
+		if d.agent.exitGateVerified && len(d.agent.lastAcceptanceStatuses) > 0 && allCriteriaMet(d.agent.lastAcceptanceStatuses) {
+			statuses = append([]CriterionStatus(nil), d.agent.lastAcceptanceStatuses...)
+		} else {
+			statuses, accepted = d.agent.driveUntilAccepted(ctx, msgCh, instruction, true, allResults)
+		}
+		cp.CriteriaStatus = statuses
+		d.checkpointSave(cp)
+		if accepted {
+			d.agent.signalTaskComplete(ctx, msgCh, true, len(implTasks), projectDir, allResults, statuses)
+			d.checkpointClear()
+			return OutcomeSuccess, nil
+		}
+		d.agent.signalTaskFailed(ctx, msgCh, "could not complete task after autonomous recovery", statuses, allResults)
+		d.checkpointClearUnlessResumable(statuses)
+		return OutcomeFailed, nil
+	}
+	d.agent.signalTaskFailed(ctx, msgCh, verifyResult.Error, nil, allResults)
+	d.checkpointClearUnlessResumable(nil)
+	return OutcomeFailed, nil
 }
 
 // Plan decomposes an instruction into sub-tasks using the LLM (default).
@@ -316,6 +428,16 @@ func (d *TaskDispatcher) planTasks(ctx context.Context, instruction, extraContex
 
 	if _, rel, ok := singleFileWorkspaceDir(d.agent.OutputDir(), d.agent.resolveVerifyDir()); ok {
 		layoutHint += fmt.Sprintf("\n- Single-file workspace (%s): MUST output exactly ONE implementation task — never split reading/editing the same file across sub-tasks", rel)
+	}
+
+	// Layer 2 context enrichment: inject project knowledge to reduce LLM follow-up calls
+	cwd, _ := os.Getwd()
+	enricher := NewContextEnricher(cwd, d.agent.OutputDir(), d.agent.session)
+	if d.agent.guard != nil {
+		enricher.SetGuardInfo(d.agent.guard.AnalysisSummary())
+	}
+	if enriched := enricher.EnrichForPlanning(instruction); enriched != "" {
+		extraContext += "\n\n" + enriched
 	}
 
 	prompt := fmt.Sprintf(`You are a task planner. Analyze the request and decide how many sub-tasks are needed.
@@ -421,6 +543,12 @@ func (d *TaskDispatcher) dispatchWithReplan(ctx context.Context, instruction str
 	cp.Phase = CheckpointExecuting
 	d.checkpointSave(cp)
 
+	implTasks := implementationTasks(cp.Tasks)
+	verifyTask := findVerificationTask(cp.Tasks)
+	if isLinearTaskChain(implTasks) && verifyTask != nil {
+		return d.dispatchSerial(ctx, instruction, implTasks, verifyTask, cp, msgCh)
+	}
+
 	if err := d.executeTasksWithCheckpoint(ctx, cp, msgCh); err != nil {
 		return OutcomeNotHandled, err
 	}
@@ -459,10 +587,18 @@ func (d *TaskDispatcher) dispatchWithCheckpoint(ctx context.Context, instruction
 	msgCh <- TaskPlanMsg{Tasks: tasksToPlanItems(cp.Tasks)}
 	emitCheckpointTaskStates(cp, msgCh)
 
+	implTasks := implementationTasks(cp.Tasks)
+	verifyTask := findVerificationTask(cp.Tasks)
+
 	msgCh <- StreamChunkMsg{
 		Content: fmt.Sprintf("Resuming from checkpoint — %d/%d tasks completed. Remaining: %d",
 			len(cp.Results), len(cp.Tasks), len(cp.Tasks)-len(cp.Results)),
 		Done: true,
+	}
+
+	// Use serial path when tasks form a linear chain (avoid sub-agents).
+	if isLinearTaskChain(implTasks) && verifyTask != nil {
+		return d.dispatchSerial(ctx, instruction, implTasks, verifyTask, cp, msgCh)
 	}
 
 	err := d.executeTasksWithCheckpoint(ctx, cp, msgCh)

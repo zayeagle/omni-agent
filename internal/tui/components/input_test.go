@@ -1,6 +1,11 @@
 package components
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/charmbracelet/x/ansi"
+)
 
 func TestInputLine_PushHistoryDedupesConsecutive(t *testing.T) {
 	il := NewInputLine()
@@ -56,5 +61,20 @@ func TestInputLine_LoadHistory(t *testing.T) {
 	il.HistPrev()
 	if il.Text() != "c" {
 		t.Fatalf("last history = %q, want c", il.Text())
+	}
+}
+
+func TestInputLine_View_FullWidthBackground(t *testing.T) {
+	il := NewInputLine()
+	const width = 80
+	view := il.View(false, false, width)
+	lines := strings.Split(view, "\n")
+	if len(lines) < inputMinLines {
+		t.Fatalf("lines = %d, want at least %d", len(lines), inputMinLines)
+	}
+	for i, line := range lines {
+		if ansi.StringWidth(line) != width {
+			t.Fatalf("line %d display width = %d, want %d", i, ansi.StringWidth(line), width)
+		}
 	}
 }

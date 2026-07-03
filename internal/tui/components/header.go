@@ -32,6 +32,7 @@ func AgentHeader(info HeaderInfo, width int) string {
 }
 
 // AgentHeaderPlain returns unstyled header lines (visible in all terminals).
+// 3-line layout: title, tagline, version+build.
 func AgentHeaderPlain(info HeaderInfo, width int) []string {
 	if width < 20 {
 		width = 80
@@ -41,15 +42,18 @@ func AgentHeaderPlain(info HeaderInfo, width int) []string {
 	if buildTime == "" {
 		buildTime = "unknown"
 	}
+	line1 := "omnidev-agent"
+	line2 := agentTagline
+	line3 := "Version " + ver + " · Built " + buildTime
 	var lines []string
-	lines = append(lines, WrapDisplayWidth("omnidev-agent", width)...)
-	lines = append(lines, WrapDisplayWidth(agentTagline, width)...)
-	lines = append(lines, WrapDisplayWidth("Version "+ver, width)...)
-	lines = append(lines, WrapDisplayWidth("Built "+buildTime, width)...)
+	lines = append(lines, WrapDisplayWidth(line1, width)...)
+	lines = append(lines, WrapDisplayWidth(line2, width)...)
+	lines = append(lines, WrapDisplayWidth(line3, width)...)
 	return lines
 }
 
 // AgentHeaderLines returns styled header lines for layout height calculation.
+// 3-line layout: title (bold), tagline (dim), version+build (dim).
 func AgentHeaderLines(info HeaderInfo, width int) []string {
 	if width < 20 {
 		width = 80
@@ -60,11 +64,13 @@ func AgentHeaderLines(info HeaderInfo, width int) []string {
 		buildTime = "unknown"
 	}
 
+	line1 := "omnidev-agent"
+	line2 := agentTagline
+	line3 := "Version " + ver + " · Built " + buildTime
 	var lines []string
-	lines = append(lines, styledWrapLines(headerTitleStyle, "omnidev-agent", width)...)
-	lines = append(lines, styledWrapLines(headerHintStyle, agentTagline, width)...)
-	lines = append(lines, styledWrapLines(headerHintStyle, "Version "+ver, width)...)
-	lines = append(lines, styledWrapLines(headerHintStyle, "Built "+buildTime, width)...)
+	lines = append(lines, styledWrapLines(headerTitleStyle, line1, width)...)
+	lines = append(lines, styledWrapLines(headerHintStyle, line2, width)...)
+	lines = append(lines, styledWrapLines(headerHintStyle, line3, width)...)
 	return lines
 }
 

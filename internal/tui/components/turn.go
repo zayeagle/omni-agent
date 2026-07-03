@@ -216,7 +216,15 @@ type Turn struct {
 
 	// Live acceptance checklist (○ → ✓ during verify phase)
 	acceptanceChecks []AcceptanceCheckItem
+
+	// render cache — avoids re-running Lipgloss/wrap for completed turns
+	renderCache      []string
+	renderCacheWidth int
+	dirty            bool // true whenever any field mutates
 }
+
+// markDirty must be called after every mutation so the render cache is invalidated.
+func (t *Turn) markDirty() { t.dirty = true }
 
 // AcceptanceCheckItem is one row in the acceptance criteria checklist.
 type AcceptanceCheckItem struct {
@@ -249,6 +257,7 @@ func (t *Turn) AppendAcceptanceCheck(text string) {
 		Text:   text,
 		Status: StatusPending,
 	})
+	t.markDirty()
 }
 
 func (t *Turn) UpdateAcceptanceCheck(index int, met bool, evidence string) {
@@ -264,6 +273,7 @@ func (t *Turn) UpdateAcceptanceCheck(index int, met bool, evidence string) {
 		t.acceptanceChecks[index].Status = StatusFailed
 	}
 	t.acceptanceChecks[index].Evidence = evidence
+	t.markDirty()
 }
 
 func isSkippedEvidence(evidence string) bool {
@@ -291,6 +301,7 @@ func NewTurn(id int, input string) *Turn {
 		UserInput:   input,
 		startedAt:   time.Now(),
 		FinalStatus: TurnRunning,
+		dirty:       true,
 	}
 }
 
@@ -326,10 +337,11 @@ func (t *Turn) ensureStep(typ StepType) *PipelineStep {
 	s := &PipelineStep{Type: typ, Status: StatusRunning}
 	t.Steps = append(t.Steps, s)
 	t.currentStep = typ
+	t.markDirty()
 	return s
 }
 
-func (t *Turn) StartStep(typ StepType)  { t.ensureStep(typ) }
+func (t *Turn) StartStep(typ StepType) { t.ensureStep(typ) }
 
 func (t *Turn) CompleteStep(typ StepType, summary string) {
 	s := t.ensureStep(typ)
@@ -337,12 +349,14 @@ func (t *Turn) CompleteStep(typ StepType, summary string) {
 	if summary != "" {
 		s.summary = summary
 	}
+	t.markDirty()
 }
 
 func (t *Turn) FailStep(typ StepType, err string) {
 	s := t.ensureStep(typ)
 	s.Status = StatusFailed
 	s.summary = err
+	t.markDirty()
 }
 
 func (t *Turn) AppendLLM(text string) {
@@ -356,6 +370,7 @@ func (t *Turn) AppendLLM(text string) {
 	t.llmOutput.WriteString(text)
 	t.streaming = true
 	t.ThinkExpanded = true
+	t.markDirty()
 }
 
 func (t *Turn) FlushLLM(text string) {
@@ -364,6 +379,7 @@ func (t *Turn) FlushLLM(text string) {
 	}
 	t.finishContentSegment(&t.llmOutput)
 	t.streaming = false
+	t.markDirty()
 }
 
 func (t *Turn) AddToolCall(name, args string) *ToolEntry {
@@ -379,6 +395,7 @@ func (t *Turn) AddToolCallSubtask(subtaskID, name, args string) *ToolEntry {
 		startedAt: time.Now(),
 	}
 	t.ToolCalls = append(t.ToolCalls, te)
+	t.markDirty()
 	return te
 }
 
@@ -396,6 +413,7 @@ func (t *Turn) CompleteToolCall(name string, success bool, output string) {
 				te.Status = StatusFailed
 				te.Error = output
 			}
+			t.markDirty()
 			return
 		}
 	}
@@ -405,6 +423,7 @@ func (t *Turn) SetTasks(tasks []*TaskEntry) {
 	t.Tasks = tasks
 	SortTasksByID(t.Tasks)
 	t.RecomputeTaskBlocked()
+	t.markDirty()
 }
 
 func (t *Turn) RecomputeTaskBlocked() {
@@ -444,11 +463,13 @@ func (t *Turn) AddOrUpdateTask(id, description string, status ItemStatus) {
 				tk.Description = description
 			}
 			t.RecomputeTaskBlocked()
+			t.markDirty()
 			return
 		}
 	}
 	t.Tasks = append(t.Tasks, &TaskEntry{ID: id, Description: description, Status: status})
 	t.RecomputeTaskBlocked()
+	t.markDirty()
 }
 
 func (t *Turn) UpdateTaskStatus(id string, status ItemStatus, result string) {
@@ -459,19 +480,21 @@ func (t *Turn) UpdateTaskStatus(id string, status ItemStatus, result string) {
 				tk.Result = result
 			}
 			t.RecomputeTaskBlocked()
+			t.markDirty()
 			return
 		}
 	}
 }
 
-func (t *Turn) SetPlanSummary(s string) { t.planSummary = s }
-func (t *Turn) SetActive(v bool) { t.active = v }
+func (t *Turn) SetPlanSummary(s string) { t.planSummary = s; t.markDirty() }
+func (t *Turn) SetActive(v bool)        { t.active = v; t.markDirty() }
 
 func (t *Turn) SetActivityDetail(detail string) {
 	t.activityDetail = strings.TrimSpace(detail)
+	t.markDirty()
 }
-func (t *Turn) IsActive() bool          { return t.active }
-func (t *Turn) SetChatMode(v bool) { t.chatMode = v }
+func (t *Turn) IsActive() bool     { return t.active }
+func (t *Turn) SetChatMode(v bool) { t.chatMode = v; t.markDirty() }
 func (t *Turn) IsChatMode() bool   { return t.chatMode }
 
 func (t *Turn) AppendReply(text string) {
@@ -483,6 +506,7 @@ func (t *Turn) AppendReply(text string) {
 		t.pendingContentGap = false
 	}
 	t.replyOutput.WriteString(text)
+	t.markDirty()
 }
 
 func (t *Turn) FlushReply(text string) {
@@ -490,6 +514,7 @@ func (t *Turn) FlushReply(text string) {
 		t.AppendReply(text)
 	}
 	t.finishContentSegment(&t.replyOutput)
+	t.markDirty()
 }
 
 // SetCommandOutput renders built-in slash-command results as visible reply text (not Thinking).
@@ -542,6 +567,7 @@ func (t *Turn) AddStatusLine(line string) {
 	}
 	t.statusLines = append(t.statusLines, line)
 	t.pendingContentGap = true
+	t.markDirty()
 }
 
 func isNoisyVerifyStatusLine(line string) bool {
@@ -603,6 +629,7 @@ func (t *Turn) SetCompletionReport(summary, projectDir, acceptanceDetail string,
 		}
 	}
 	t.completionMsg = msg
+	t.markDirty()
 }
 
 func (t *Turn) AcceptanceDetailText() string { return t.acceptanceDetail }
@@ -625,6 +652,7 @@ func (t *Turn) FinalizeTasksOnComplete() {
 		}
 	}
 	t.RecomputeTaskBlocked()
+	t.markDirty()
 }
 
 // AllTasksSucceeded reports whether every planned sub-task reached success.
@@ -671,11 +699,13 @@ func (t *Turn) ProjectDirText() string  { return t.projectDir }
 func (t *Turn) RestoreReply(text string) {
 	t.replyOutput.Reset()
 	t.replyOutput.WriteString(text)
+	t.markDirty()
 }
 
 func (t *Turn) RestoreLLM(text string) {
 	t.llmOutput.Reset()
 	t.llmOutput.WriteString(text)
+	t.markDirty()
 }
 
 func (t *Turn) TickSpinner() {
@@ -694,6 +724,7 @@ func (t *Turn) SpinnerIcon() string {
 
 func (t *Turn) ToggleThinkExpanded() {
 	t.ThinkExpanded = !t.ThinkExpanded
+	t.markDirty()
 }
 
 func (t *Turn) HasCollapsibleThinking() bool {
@@ -709,6 +740,7 @@ func (t *Turn) MarkDone() {
 			s.Status = StatusSuccess
 		}
 	}
+	t.markDirty()
 }
 
 func (t *Turn) MarkError(err string) {
@@ -716,12 +748,14 @@ func (t *Turn) MarkError(err string) {
 	t.ErrorMsg = err
 	t.finishedAt = time.Now()
 	t.active = false
+	t.markDirty()
 }
 
 func (t *Turn) MarkCancelled() {
 	t.FinalStatus = TurnCancelled
 	t.finishedAt = time.Now()
 	t.active = false
+	t.markDirty()
 }
 
 func (t *Turn) MarkInterrupted() {
@@ -734,6 +768,7 @@ func (t *Turn) MarkInterrupted() {
 			s.summary = "interrupted"
 		}
 	}
+	t.markDirty()
 }
 
 // sanitizeActivityDetail drops per-turn LLM wait labels; those stay in run logs only.
@@ -831,6 +866,9 @@ type TurnList struct {
 	width          int
 	pinnedToBottom bool // true = follow latest output
 	firstVisible   int  // top line index when pinnedToBottom is false
+
+	linesCache      []string // cached result of buildAllLines
+	linesCacheValid bool     // false when any turn is dirty or turn count changed
 }
 
 func NewTurnList(maxTurns int) *TurnList {
@@ -839,6 +877,11 @@ func NewTurnList(maxTurns int) *TurnList {
 		maxTurns:       maxTurns,
 		pinnedToBottom: true,
 	}
+}
+
+// InvalidateCache forces the next combinedViewportLines to rebuild.
+func (tl *TurnList) InvalidateCache() {
+	tl.linesCacheValid = false
 }
 
 func (tl *TurnList) combinedViewportLines(prefix, suffix []string) []string {
@@ -947,6 +990,18 @@ func (tl *TurnList) buildAllLines() []string {
 	if len(tl.turns) == 0 {
 		return nil
 	}
+
+	anyDirty := false
+	for _, t := range tl.turns {
+		if t.dirty {
+			anyDirty = true
+			break
+		}
+	}
+	if tl.linesCacheValid && !anyDirty && tl.linesCache != nil {
+		return tl.linesCache
+	}
+
 	var allLines []string
 	for i, t := range tl.turns {
 		if i > 0 {
@@ -955,6 +1010,8 @@ func (tl *TurnList) buildAllLines() []string {
 		skipTasks := i == len(tl.turns)-1 && len(t.Tasks) > 0
 		allLines = append(allLines, t.render(tl.width, skipTasks, false)...)
 	}
+	tl.linesCache = allLines
+	tl.linesCacheValid = true
 	return allLines
 }
 
@@ -1014,6 +1071,7 @@ func (tl *TurnList) ViewScroll(viewportHeight int, prefix, suffix []string) (str
 func (tl *TurnList) AddTurn(id int, input string) *Turn {
 	t := NewTurn(id, input)
 	tl.turns = append(tl.turns, t)
+	tl.linesCacheValid = false
 	tl.trim()
 	return t
 }
@@ -1074,6 +1132,15 @@ func (t *Turn) render(width int, skipTasks bool, skipAcceptance bool) []string {
 	if width < 20 {
 		width = 80
 	}
+	// Cache: only re-render when content mutated or width changed.
+	// Active turns are always dirty (spinner / streaming text changes every tick),
+	// so the cache only kicks in for inactive (done/error/cancelled) turns where
+	// skipTasks==false and skipAcceptance==false (the common path in buildAllLines).
+	if !t.active && !t.dirty && !skipTasks && !skipAcceptance &&
+		t.renderCacheWidth == width && len(t.renderCache) > 0 {
+		return t.renderCache
+	}
+
 	cw := width - 2
 	var lines []string
 
@@ -1143,6 +1210,15 @@ func (t *Turn) render(width int, skipTasks bool, skipAcceptance bool) []string {
 
 	if t.FinalStatus == TurnDone && len(t.fileChanges) > 0 {
 		lines = append(lines, ChangePanelLines(t, width)...)
+	}
+
+	// Store in cache when the turn is done and this is the canonical (non-skip) call.
+	if !t.active && !skipTasks && !skipAcceptance {
+		cached := make([]string, len(lines))
+		copy(cached, lines)
+		t.renderCache = cached
+		t.renderCacheWidth = width
+		t.dirty = false
 	}
 
 	return lines

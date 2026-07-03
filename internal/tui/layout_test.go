@@ -87,6 +87,7 @@ func agentWithLogPath(t *testing.T) *agent.Agent {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() { _ = log.Close() })
 	a := agent.New(nil, permissions.NewChecker(true), nil, nil)
 	a.SetRunLog(log)
 	return a
@@ -140,7 +141,7 @@ func TestScrollOnlyAffectsMiddleRegion(t *testing.T) {
 	}
 }
 
-func TestLayoutWidth_ClampsOverreportedWindowSize(t *testing.T) {
+func TestLayoutWidth_TrustsBubbleTeaSize(t *testing.T) {
 	m := &model{
 		width:  200,
 		height: 27,
@@ -148,13 +149,12 @@ func TestLayoutWidth_ClampsOverreportedWindowSize(t *testing.T) {
 		turns:  components.NewTurnList(8),
 		input:  components.NewInputLine(),
 	}
-	t.Setenv("COLUMNS", "80")
-	if got := m.layoutWidth(); got > 80 {
-		t.Fatalf("layoutWidth=%d want <=80 when COLUMNS=80", got)
+	if got := m.layoutWidth(); got != 200 {
+		t.Fatalf("layoutWidth=%d want 200 (trust Bubble Tea reported size)", got)
 	}
 	view := m.View()
 	if !strings.Contains(view, "omnidev-agent") {
-		t.Fatal("header missing with over-reported window width")
+		t.Fatal("header missing with wide window width")
 	}
 }
 

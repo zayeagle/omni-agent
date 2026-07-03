@@ -246,8 +246,10 @@ func verifyPythonWorkspace(ctx context.Context, dir string) (string, bool) {
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		summary := strings.TrimSpace(string(out))
+		// Windows Store python stub returns exit 9009 ("not installed").
+		// Treat an empty-output failure as "interpreter not usable" and skip.
 		if summary == "" {
-			summary = err.Error()
+			return "Python project detected but python interpreter not usable (skipped).", true
 		}
 		return "Python compileall failed:\n" + summary, false
 	}

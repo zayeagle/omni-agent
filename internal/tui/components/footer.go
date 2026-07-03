@@ -11,24 +11,16 @@ var (
 	footerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
 )
 
-// FooterExitHint renders a persistent hint for leaving or interrupting the agent.
+// FooterExitHint renders a compact hint for leaving or interrupting the agent.
 func FooterExitHint(width int, inSession bool, wheelScroll bool) string {
 	if width < 20 {
 		width = 80
 	}
-	scroll := "↑↓ scroll"
-	if wheelScroll {
-		scroll = "↑↓/wheel scroll"
-	}
-	selectHint := "drag to select"
-	if wheelScroll {
-		selectHint = "Shift+drag to select"
-	}
 	var hint string
 	if inSession {
-		hint = "Ctrl+C interrupt · quit/exit leave · " + scroll + " · " + selectHint + " · Ctrl+Y yolo"
+		hint = "Ctrl+C interrupt · quit or exit · ↑↓ scroll · Ctrl+Y yolo"
 	} else {
-		hint = "Ctrl+C exit · quit or exit · " + scroll + " · " + selectHint + " · Ctrl+Y yolo"
+		hint = "Ctrl+C exit · quit or exit · ↑↓ scroll · Ctrl+Y yolo"
 	}
 	lines := WrapDisplayWidth(hint, width)
 	if len(lines) == 0 {

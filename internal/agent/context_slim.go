@@ -10,7 +10,10 @@ import (
 )
 
 const (
-	defaultToolResultsKeepFull = 16
+	// defaultToolResultsKeepFull: keep only the last N tool results at full size.
+	// Older ones are frozen/slimmed so the conversation prefix stays stable for
+	// provider prefix-caching (DeepSeek/OpenAI). Lower = better cache hit rate.
+	defaultToolResultsKeepFull = 4
 	defaultContextMinKeep      = 10
 	defaultGuardAnalysisMax    = 4000
 )
@@ -68,6 +71,15 @@ func SlimToolArguments(name string, args map[string]interface{}) map[string]inte
 		if path != "" {
 			out["path"] = path
 		}
+	case "shell_exec":
+		// Keep cmd but slim content/output for cache stability
+		cmd := slimStringArg(out, "cmd")
+		for k := range out {
+			delete(out, k)
+		}
+		if cmd != "" {
+			out["cmd"] = cmd
+		}
 	case "read_file", "delete_file":
 		// keep path only — already small
 	}
@@ -110,8 +122,12 @@ func SlimToolResultForHistory(name, result string) string {
 		return fmt.Sprintf("[archived %s result — use read_file on %q]", name, path)
 	}
 	preview := strings.TrimSpace(result)
-	if len(preview) > 120 {
-		preview = preview[:120] + "…"
+	maxPreview := 80
+	if name == "shell_exec" || name == "list_dir" {
+		maxPreview = 60
+	}
+	if len(preview) > maxPreview {
+		preview = preview[:maxPreview] + "…"
 	}
 	if preview == "" {
 		preview = "(empty)"

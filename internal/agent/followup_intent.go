@@ -1,7 +1,12 @@
 package agent
 
 import (
+	"context"
 	"strings"
+	"time"
+
+	"github.com/zayeagle/omnidev-agent/internal/llm"
+	"github.com/zayeagle/omnidev-agent/internal/stream"
 )
 
 // FollowUpMode decides how to handle a message after Ctrl+C interrupt.
@@ -27,7 +32,8 @@ func (m FollowUpMode) String() string {
 	}
 }
 
-// ClassifyFollowUpIntent picks resume vs light/full re-plan from the user's new message.
+// ClassifyFollowUpIntent picks resume vs light/full re-plan using heuristics.
+// Used as a fast fallback when no LLM provider is available.
 func ClassifyFollowUpIntent(followUp string) FollowUpMode {
 	s := strings.TrimSpace(followUp)
 	if s == "" {
@@ -51,6 +57,78 @@ func ClassifyFollowUpIntent(followUp string) FollowUpMode {
 		return FollowUpContinue
 	}
 	return FollowUpReplanLight
+}
+
+// ClassifyFollowUpWithLLM uses the LLM to analyze the relationship between the
+// original task, current progress, and the user's new message. Returns a more
+// accurate FollowUpMode than heuristic-only classification.
+func ClassifyFollowUpWithLLM(ctx context.Context, provider llm.Provider, originalInstruction, progress, newMessage string, retryConf stream.RetryConfig) FollowUpMode {
+	if provider == nil {
+		return ClassifyFollowUpIntent(newMessage)
+	}
+
+	// Fast-path: clear heuristic cases don't need an LLM call
+	heuristic := ClassifyFollowUpIntent(newMessage)
+	s := strings.TrimSpace(newMessage)
+	lower := strings.ToLower(s)
+	if s == "" || isContinuePhrase(s, lower) || matchesAny(lower, forceReplanPhrases) {
+		return heuristic
+	}
+
+	classifyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+
+	prompt := buildFollowUpClassifyPrompt(originalInstruction, progress, newMessage)
+	msgs := []llm.Message{
+		{Role: "system", Content: "You are a task classifier. Output ONLY one word: CONTINUE, ADD, or REPLAN. No explanation."},
+		{Role: "user", Content: prompt},
+	}
+
+	resp, err := stream.RetryChat(classifyCtx, provider, &llm.Request{Messages: msgs}, retryConf)
+	if err != nil {
+		return heuristic
+	}
+
+	return parseFollowUpClassification(resp.Content, heuristic)
+}
+
+func buildFollowUpClassifyPrompt(originalInstruction, progress, newMessage string) string {
+	var b strings.Builder
+	b.WriteString("Original task:\n")
+	b.WriteString(originalInstruction)
+	b.WriteString("\n\nProgress so far:\n")
+	if progress == "" {
+		b.WriteString("(no completed sub-tasks)")
+	} else {
+		b.WriteString(progress)
+	}
+	b.WriteString("\n\nUser's new message after interruption:\n")
+	b.WriteString(newMessage)
+	b.WriteString("\n\nClassify the user's intent:\n")
+	b.WriteString("- CONTINUE: user wants to resume the original task (just continue where we left off)\n")
+	b.WriteString("- ADD: user wants to add new requirements to the existing task (keep completed work, add new sub-tasks)\n")
+	b.WriteString("- REPLAN: user wants to change direction entirely (abandon current plan, start fresh)\n")
+	b.WriteString("\nOutput exactly ONE word: CONTINUE, ADD, or REPLAN")
+	return b.String()
+}
+
+func parseFollowUpClassification(response string, fallback FollowUpMode) FollowUpMode {
+	s := strings.TrimSpace(strings.ToUpper(response))
+	// Handle multi-line or padded responses
+	lines := strings.Split(s, "\n")
+	if len(lines) > 0 {
+		s = strings.TrimSpace(lines[0])
+	}
+	switch {
+	case strings.Contains(s, "CONTINUE"):
+		return FollowUpContinue
+	case strings.Contains(s, "ADD"):
+		return FollowUpReplanLight
+	case strings.Contains(s, "REPLAN"):
+		return FollowUpReplanFull
+	default:
+		return fallback
+	}
 }
 
 func isContinuePhrase(s, lower string) bool {

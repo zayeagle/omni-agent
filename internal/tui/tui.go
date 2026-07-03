@@ -13,6 +13,17 @@ import (
 	"github.com/zayeagle/omnidev-agent/internal/tui/components"
 )
 
+// spinnerInterval controls how often the working indicator animates.
+// 250 ms gives a smooth animation while halving the repaint rate vs 150 ms.
+const spinnerInterval = 250 * time.Millisecond
+
+// sizeCheckInterval is how often we re-query the real TTY size during an agent
+// run to recover from terminal resize events that Bubble Tea may miss.
+const sizeCheckInterval = 5 * time.Second
+
+// sizeCheckTickMsg triggers the low-frequency TTY size re-check.
+type sizeCheckTickMsg struct{}
+
 // model holds the TUI state and wired dependencies.
 type model struct {
 	agent        *agent.Agent
@@ -51,7 +62,8 @@ type model struct {
 	planConfirmReply chan<- agent.TaskPlanConfirmResponse
 
 	// Agent message channel (for continued reading)
-	agentCh <-chan tea.Msg
+	agentCh     <-chan tea.Msg
+	interrupted bool // true after Ctrl+C until next startAgentLoop
 
 	// Global spinner frame for the Working indicator
 	spinnerFrame int
@@ -112,7 +124,10 @@ func (m *model) headerInfo() components.HeaderInfo {
 
 // Init is called once when the program starts.
 func (m *model) Init() tea.Cmd {
-	return syncWindowSizeCmd()
+	return tea.Batch(
+		syncWindowSizeCmd(),
+		tea.Tick(sizeCheckInterval, func(_ time.Time) tea.Msg { return sizeCheckTickMsg{} }),
+	)
 }
 
 // currentTurn returns the currently active turn, or nil.

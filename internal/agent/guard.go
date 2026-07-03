@@ -120,6 +120,16 @@ func (g *ProjectAwarenessGuard) SetAnalysisMaxChars(n int) {
 func (g *ProjectAwarenessGuard) State() GuardState         { return g.state }
 func (g *ProjectAwarenessGuard) IsAwarenessComplete() bool { return g.state == GuardDone }
 
+// AnalysisSummary returns the stored project analysis from the session, if any.
+func (g *ProjectAwarenessGuard) AnalysisSummary() string {
+	for _, e := range g.session.EntriesCopy() {
+		if e.Role == "system" && strings.Contains(e.Content, "[PROJECT ANALYSIS]") {
+			return e.Content
+		}
+	}
+	return ""
+}
+
 func (g *ProjectAwarenessGuard) ProjectType() ProjectType  { return g.projectType }
 // Allow checks whether a destructive tool call should proceed.
 func (g *ProjectAwarenessGuard) Allow(toolName string) bool {

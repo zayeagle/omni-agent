@@ -5,6 +5,7 @@ import (
 	"log"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/zayeagle/omnidev-agent/internal/llm"
 	"github.com/zayeagle/omnidev-agent/internal/mcp"
@@ -348,6 +349,47 @@ func cloneToolArgsMap(args map[string]interface{}) map[string]interface{} {
 		out[k] = v
 	}
 	return out
+}
+
+// recordInterruptedToolCalls persists placeholder tool results when execution stops
+// mid-turn so the next LLM request satisfies the tool_calls protocol.
+func (a *Agent) recordInterruptedToolCalls(remaining []llm.ToolCall) {
+	for _, tc := range remaining {
+		if a.sessionHasToolResult(tc.ID) {
+			continue
+		}
+		msg := "tool interrupted before execution"
+		a.session.Add(session.Entry{
+			Timestamp: time.Now(),
+			Role:      "tool",
+			Content:   msg,
+			State:     StateError.String(),
+			ToolCalls: []session.ToolCallEntry{{
+				ID:        tc.ID,
+				Name:      tc.Name,
+				Arguments: tc.Arguments,
+				Allowed:   false,
+				Error:     msg,
+			}},
+		})
+	}
+}
+
+func (a *Agent) sessionHasToolResult(toolCallID string) bool {
+	if strings.TrimSpace(toolCallID) == "" {
+		return false
+	}
+	for _, e := range a.session.EntriesCopy() {
+		if e.Role != "tool" {
+			continue
+		}
+		for _, tc := range e.ToolCalls {
+			if tc.ID == toolCallID {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // addAssistantWithToolCalls stores an assistant message that requested tool calls.

@@ -12,21 +12,15 @@ import (
 	"github.com/zayeagle/omnidev-agent/internal/tui/components"
 )
 
-func TestWindowSizeFilter_ClampOverreportedWidth(t *testing.T) {
-	t.Setenv("COLUMNS", "80")
-	t.Setenv("LINES", "27")
-
+func TestWindowSizeFilter_PassthroughNoClamp(t *testing.T) {
 	filter := WindowSizeFilter()
 	out := filter(nil, tea.WindowSizeMsg{Width: 200, Height: 30})
 	msg, ok := out.(tea.WindowSizeMsg)
 	if !ok {
 		t.Fatalf("expected WindowSizeMsg, got %T", out)
 	}
-	if msg.Width > 80 {
-		t.Fatalf("width=%d want <=80", msg.Width)
-	}
-	if msg.Height > 27 {
-		t.Fatalf("height=%d want <=27", msg.Height)
+	if msg.Width != 200 || msg.Height != 30 {
+		t.Fatalf("filter should passthrough: got %dx%d want 200x30", msg.Width, msg.Height)
 	}
 }
 

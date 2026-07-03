@@ -1,36 +1,15 @@
 package tui
 
-import (
-	"time"
+import tea "github.com/charmbracelet/bubbletea"
 
-	tea "github.com/charmbracelet/bubbletea"
-
-	"github.com/zayeagle/omnidev-agent/internal/agent"
-)
-
-const reflowDebounce = 400 * time.Millisecond
-
-// reflowTerminalCmd requests a full repaint without re-entering alt-screen.
-// Re-entering alt-screen mid-run breaks Cursor/Windows Terminal (scrollback
-// append mode: each keystroke becomes a new "→ …" line).
+// reflowTerminalCmd is now a no-op. Previously it injected tea.ClearScreen on
+// shell_exec results and TaskPlanMsg, but this caused visible flicker on every
+// tool call. Bubble Tea's incremental renderer handles dirty regions correctly.
 func (m *model) reflowTerminalCmd() tea.Cmd {
-	if time.Since(m.lastReflow) < reflowDebounce {
-		return nil
-	}
-	m.lastReflow = time.Now()
-	return tea.ClearScreen
+	return nil
 }
 
-// agentFollowUpCmd schedules a safe repaint after disruptive agent events.
-func (m *model) agentFollowUpCmd(msg tea.Msg) tea.Cmd {
-	switch msg.(type) {
-	case agent.ToolResultMsg:
-		if m.lastToolName == "shell_exec" {
-			return m.reflowTerminalCmd()
-		}
-	case agent.TaskPlanMsg:
-		return m.reflowTerminalCmd()
-	default:
-	}
+// agentFollowUpCmd is now a no-op — no more forced ClearScreen on agent events.
+func (m *model) agentFollowUpCmd(_ tea.Msg) tea.Cmd {
 	return nil
 }

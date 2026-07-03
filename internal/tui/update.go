@@ -23,8 +23,17 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	// Unwrap agentMsgBatch — dispatch inner msg, re-cue channel read
+	// Unwrap agentMsgBatch — dispatch inner msg, re-cue channel read.
+	// After Ctrl+C interrupt, discard further messages from the dying goroutine.
 	if batch, ok := msg.(agentMsgBatch); ok {
+		if m.interrupted {
+			// Drain: keep reading the channel to unblock the goroutine, but
+			// do not process messages or re-arm m.agentCh.
+			if batch.ch != nil {
+				return m, drainAgentMsg(batch.ch)
+			}
+			return m, nil
+		}
 		m.handleAgentMsg(batch.msg)
 		m.agentCh = batch.ch
 		var cmds []tea.Cmd
@@ -42,7 +51,13 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width, m.height = clampTerminalSize(msg.Width, msg.Height)
+		m.width, m.height = msg.Width, msg.Height
+		if m.width < 20 {
+			m.width = 80
+		}
+		if m.height < 10 {
+			m.height = 24
+		}
 		if m.isWorking() {
 			m.relockChromeBudget()
 		}
@@ -107,13 +122,9 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.isWorking() || m.hasRunningSubTasks() {
 			m.spinnerFrame = (m.spinnerFrame + 1) % 10
 			m.turns.TickSpinner()
-			tick := tea.Tick(150*time.Millisecond, func(t time.Time) tea.Msg {
+			return m, tea.Tick(spinnerInterval, func(t time.Time) tea.Msg {
 				return spinnerTickMsg{}
 			})
-			if m.spinnerFrame == 0 {
-				return m, tea.Batch(tick, syncWindowSizeCmd())
-			}
-			return m, tick
 		}
 		return m, nil
 
@@ -131,6 +142,12 @@ func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.lastToolName = ""
 		m.agentCh = msg.ch
 		return m, tea.Batch(readAgentMsg(msg.ch), syncWindowSizeCmd())
+
+	case sizeCheckTickMsg:
+		return m, tea.Batch(
+			syncWindowSizeCmd(),
+			tea.Tick(sizeCheckInterval, func(_ time.Time) tea.Msg { return sizeCheckTickMsg{} }),
+		)
 
 	case agentLoopEndedMsg:
 		m.agentCh = nil
@@ -667,6 +684,7 @@ func parseTaskUpdate(t *components.Turn, line string, status components.ItemStat
 
 func (m *model) startAgentLoop(instruction string) tea.Cmd {
 	instruction = m.agent.PrepareRunInstruction(instruction)
+	m.interrupted = false
 	spawn := func() tea.Msg {
 		msgCh := make(chan tea.Msg, 64)
 		ctx, cancel := context.WithCancel(context.Background())
@@ -683,7 +701,7 @@ func (m *model) startAgentLoop(instruction string) tea.Cmd {
 
 	return tea.Batch(
 		spawn,
-		tea.Tick(150*time.Millisecond, func(t time.Time) tea.Msg {
+		tea.Tick(spinnerInterval, func(t time.Time) tea.Msg {
 			return spinnerTickMsg{}
 		}),
 	)
@@ -716,7 +734,7 @@ func (m *model) startCheckpointRollback(taskID string) tea.Cmd {
 	}
 	return tea.Batch(
 		spawn,
-		tea.Tick(150*time.Millisecond, func(t time.Time) tea.Msg {
+		tea.Tick(spinnerInterval, func(t time.Time) tea.Msg {
 			return spinnerTickMsg{}
 		}),
 	)
@@ -729,6 +747,18 @@ func readAgentMsg(ch <-chan tea.Msg) tea.Cmd {
 			return agentLoopEndedMsg{}
 		}
 		return agentMsgBatch{msg: msg, ch: ch}
+	}
+}
+
+// drainAgentMsg reads and discards messages from a dying agent goroutine after
+// Ctrl+C interrupt, so the goroutine is not blocked on a full channel.
+func drainAgentMsg(ch <-chan tea.Msg) tea.Cmd {
+	return func() tea.Msg {
+		_, ok := <-ch
+		if !ok {
+			return agentLoopEndedMsg{}
+		}
+		return agentMsgBatch{msg: nil, ch: ch}
 	}
 }
 

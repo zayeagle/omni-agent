@@ -82,25 +82,10 @@ func isWSLKernel() bool {
 	return err == nil && strings.Contains(strings.ToLower(string(b)), "microsoft")
 }
 
-// integratedTerminalAdjust reserves rows for IDE tab/status chrome not included in reports.
+// integratedTerminalAdjust is now a no-op. Bubble Tea's reported size already
+// accounts for the visible terminal area. The old -2 row subtraction for IDE
+// chrome was causing the scroll area to be too small.
 func integratedTerminalAdjust(width, height int) (int, int) {
-	if os.Getenv("OMNIDEV_NO_IDE_TERM_ADJUST") == "1" || !inIntegratedTerminal() {
-		return width, height
-	}
-	// Respect explicit COLUMNS/LINES the user exported (e.g. tput cols/lines).
-	if os.Getenv("LINES") == "" {
-		if height > 14 {
-			height -= 2
-		} else if height > 10 {
-			height--
-		}
-	}
-	if width < 20 {
-		width = 80
-	}
-	if height < 10 {
-		height = 24
-	}
 	return width, height
 }
 
@@ -117,49 +102,31 @@ func minPositive(vals ...int) int {
 	return best
 }
 
-// clampTerminalSize picks the smallest trustworthy width/height from Bubble Tea,
-// TTY GetSize, stty, and COLUMNS/LINES so layout matches physical cells.
+// clampTerminalSize applies minimal sanity bounds to the Bubble Tea reported size.
+// Previous implementation ran queryTTYSize + querySttySize (syscalls / subprocess)
+// on every call — causing severe lag on scroll and input. Now we trust the value
+// Bubble Tea gives us (which comes from its own SIGWINCH / GetSize on startup).
 func clampTerminalSize(width, height int) (int, int) {
-	envW, envH := terminalSizeFromEnv()
-	tw, th, tok := queryTTYSize()
-	sw, sh, sok := querySttySize()
-
-	w := minPositive(width, envW)
-	if tok {
-		w = minPositive(w, tw)
+	if width < 20 {
+		width = 80
 	}
-	if sok {
-		w = minPositive(w, sw)
+	if height < 10 {
+		height = 24
 	}
-	h := minPositive(height, envH)
-	if tok {
-		h = minPositive(h, th)
-	}
-	if sok {
-		h = minPositive(h, sh)
-	}
-	if w < 1 {
-		w = 80
-	}
-	if h < 1 {
-		h = 24
-	}
-	return integratedTerminalAdjust(w, h)
+	return width, height
 }
 
-// viewDimensions returns the width/height used for layout (model size with env fallback).
+// viewDimensions returns the width/height used for layout.
+// Uses the cached m.width/m.height from WindowSizeMsg (no syscalls).
 func (m *model) viewDimensions() (width, height int) {
 	width, height = m.width, m.height
-	if width < 1 || height < 1 {
-		fallbackW, fallbackH := terminalSizeFromEnv()
-		if width < 1 {
-			width = fallbackW
-		}
-		if height < 1 {
-			height = fallbackH
-		}
+	if width < 20 {
+		width = 80
 	}
-	return clampTerminalSize(width, height)
+	if height < 10 {
+		height = 24
+	}
+	return width, height
 }
 
 // layoutWidth is the display width used for wrapping and ANSI clipping.

@@ -4,13 +4,15 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
 )
 
 var (
 	inputPromptStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
-	inputPlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#4B5563")).Italic(true)
+	inputPlaceholderStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#6B7280")).Italic(true)
 	inputCursorStyle      = lipgloss.NewStyle().Background(lipgloss.Color("#374151")).Foreground(lipgloss.Color("#FFFFFF"))
+	inputBgStyle          = lipgloss.NewStyle().Background(lipgloss.Color("#1F2937"))
 )
 
 type InputLine struct {
@@ -117,7 +119,7 @@ func (il *InputLine) HistNext() {
 	}
 }
 
-const inputMinLines = 2
+const inputMinLines = 3
 
 func (il *InputLine) View(disabled, hasTurns bool, width int) string {
 	if width < 20 {
@@ -140,14 +142,14 @@ func (il *InputLine) View(disabled, hasTurns bool, width int) string {
 		}
 		return padInputMinLines(renderInputLines(prompt, promptWidth, WrapDisplayWidth(placeholder, contentWidth), func(line string) string {
 			return inputPlaceholderStyle.Render(line)
-		}), inputMinLines, promptWidth)
+		}), inputMinLines, width)
 	}
 
 	full := string(il.text)
 	if disabled {
 		return padInputMinLines(renderInputLines(prompt, promptWidth, WrapDisplayWidth(full, contentWidth), func(line string) string {
 			return inputPlaceholderStyle.Render(line)
-		}), inputMinLines, promptWidth)
+		}), inputMinLines, width)
 	}
 
 	before := string(il.text[:il.cursor])
@@ -174,15 +176,30 @@ func (il *InputLine) View(disabled, hasTurns bool, width int) string {
 			return parts[0] + inputCursorStyle.Render(cur) + parts[1]
 		}
 		return parts[0] + inputCursorStyle.Render(cur)
-	}), inputMinLines, promptWidth)
+	}), inputMinLines, width)
 }
 
-func padInputMinLines(block string, minLines, promptWidth int) string {
+func padInputMinLines(block string, minLines, width int) string {
 	lines := strings.Split(block, "\n")
 	for len(lines) < minLines {
-		lines = append(lines, strings.Repeat(" ", promptWidth))
+		lines = append(lines, "")
+	}
+	for i, line := range lines {
+		lines[i] = inputBgStyle.Render(padDisplayWidth(line, width))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// padDisplayWidth extends a line with spaces so its display width reaches width.
+func padDisplayWidth(line string, width int) string {
+	if width <= 0 {
+		return line
+	}
+	w := ansi.StringWidth(line)
+	if w >= width {
+		return line
+	}
+	return line + strings.Repeat(" ", width-w)
 }
 
 func renderInputLines(prompt string, promptWidth int, lines []string, styleFn func(string) string) string {

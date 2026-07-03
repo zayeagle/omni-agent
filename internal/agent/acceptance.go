@@ -174,7 +174,12 @@ func explorationOps(reads, searches, lists int) int {
 
 func looksLikeReadOnlyTask(description string) bool {
 	lower := strings.ToLower(strings.TrimSpace(description))
-	hints := []string{"analyze", "review", "read", "understand", "explore", "audit", "inspect", "分析", "审查", "阅读", "理解"}
+	hints := []string{
+		"analyze", "review", "read", "understand", "explore", "audit", "inspect",
+		"await", "wait", "confirm", "check", "verify", "scan", "identify", "find",
+		"investigate", "diagnose", "summarize", "list", "gather", "collect",
+		"分析", "审查", "阅读", "理解", "等待", "确认", "检查", "验证", "继续",
+	}
 	for _, h := range hints {
 		if strings.Contains(lower, h) {
 			return true
@@ -912,6 +917,9 @@ func attachTaskContracts(tasks []Task) []Task {
 	copy(out, tasks)
 	for i := range out {
 		if IsVerificationTask(out[i]) {
+			continue
+		}
+		if out[i].Contract != nil {
 			continue
 		}
 		c := defaultTaskContract(out[i])

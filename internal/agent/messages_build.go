@@ -84,12 +84,20 @@ func (a *Agent) buildSessionContextTail(entries []session.Entry) string {
 
 func (a *Agent) historyMessages(entries []session.Entry) []llm.Message {
 	var msgs []llm.Message
-	pendingToolCallIDs := 0
+	var pending []session.ToolCallData
+
+	flushPending := func() {
+		for _, tc := range pending {
+			id := toolCallID(tc.ID, tc.Name)
+			msgs = append(msgs, llm.NewToolMessage(id, "[tool cancelled: no result recorded]"))
+		}
+		pending = nil
+	}
 
 	for _, e := range entries {
 		switch e.Role {
 		case "tool":
-			if pendingToolCallIDs == 0 {
+			if len(pending) == 0 {
 				content := e.Content
 				if content == "" && len(e.ToolCalls) > 0 {
 					content = e.ToolCalls[0].Result
@@ -99,23 +107,18 @@ func (a *Agent) historyMessages(entries []session.Entry) []llm.Message {
 			}
 			if len(e.ToolCalls) > 0 {
 				for _, tc := range e.ToolCalls {
-					tcID := tc.ID
-					if tcID == "" {
-						tcID = tc.Name
-					}
-					msgs = append(msgs, llm.NewToolMessage(tcID, toolPayloadForLLM(tc)))
-					if pendingToolCallIDs > 0 {
-						pendingToolCallIDs--
-					}
+					id := toolCallID(tc.ID, tc.Name)
+					msgs = append(msgs, llm.NewToolMessage(id, toolPayloadForLLM(tc)))
+					pending = removePendingToolCall(pending, id)
 				}
 			} else {
-				msgs = append(msgs, llm.NewToolMessage("tool", e.Content))
-				if pendingToolCallIDs > 0 {
-					pendingToolCallIDs--
-				}
+				id := toolCallID(pending[0].ID, pending[0].Name)
+				msgs = append(msgs, llm.NewToolMessage(id, e.Content))
+				pending = pending[1:]
 			}
 		case "assistant":
 			if len(e.AssistantToolCalls) > 0 {
+				flushPending()
 				msg := llm.Message{Role: "assistant"}
 				if e.Content != "" {
 					msg.Content = e.Content
@@ -128,21 +131,41 @@ func (a *Agent) historyMessages(entries []session.Entry) []llm.Message {
 					})
 				}
 				msgs = append(msgs, msg)
-				pendingToolCallIDs = len(e.AssistantToolCalls)
+				pending = append([]session.ToolCallData(nil), e.AssistantToolCalls...)
 			} else {
+				flushPending()
 				msgs = append(msgs, llm.NewMessage(e.Role, e.Content))
-				pendingToolCallIDs = 0
 			}
 		default:
+			flushPending()
 			content := e.Content
 			if e.Role == "system" && strings.Contains(content, "[PROJECT ANALYSIS]") {
 				content = CompressGuardAnalysis(content, a.contextSlim.GuardAnalysisMax)
 			}
 			msgs = append(msgs, llm.NewMessage(e.Role, content))
-			pendingToolCallIDs = 0
 		}
 	}
+	flushPending()
 	return msgs
+}
+
+func toolCallID(id, name string) string {
+	if strings.TrimSpace(id) != "" {
+		return id
+	}
+	return name
+}
+
+func removePendingToolCall(pending []session.ToolCallData, id string) []session.ToolCallData {
+	for i, tc := range pending {
+		if toolCallID(tc.ID, tc.Name) == id {
+			return append(pending[:i], pending[i+1:]...)
+		}
+	}
+	if len(pending) > 0 {
+		return pending[1:]
+	}
+	return pending
 }
 
 func toolPayloadForLLM(tc session.ToolCallEntry) string {

@@ -29,6 +29,7 @@ func (m *model) interruptSession() {
 	if !m.isWorking() {
 		return
 	}
+	m.interrupted = true
 	m.agent.SaveInterruptCheckpoint(0)
 	if m.cancel != nil {
 		m.cancel()
@@ -38,5 +39,6 @@ func (m *model) interruptSession() {
 	if t := m.currentTurn(); t != nil && t.FinalStatus == components.TurnRunning {
 		t.MarkInterrupted()
 	}
+	m.unlockChromeBudget()
 	m.persistActiveSession()
 }
