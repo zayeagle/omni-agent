@@ -79,8 +79,12 @@ type model struct {
 	lastReflow   time.Time // debounce full repaints
 }
 
-// New creates the top-level TUI model.
+// New creates the top-level TUI model for Bubble Tea.
 func New(a *agent.Agent, cfg *config.Config, guard *agent.ProjectAwarenessGuard, store *session.Store, version, buildTime string) tea.Model {
+	return newModel(a, cfg, guard, store, version, buildTime)
+}
+
+func newModel(a *agent.Agent, cfg *config.Config, guard *agent.ProjectAwarenessGuard, store *session.Store, version, buildTime string) *model {
 	m := &model{
 		agent:        a,
 		guard:        guard,

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // ── Turn Step Types ──────────────────────────────────────────────────────────
@@ -410,13 +411,38 @@ func (t *Turn) CompleteToolCall(name string, success bool, output string) {
 				te.Status = StatusSuccess
 				te.Summary = output
 			} else {
-				te.Status = StatusFailed
-				te.Error = output
+				t.failToolEntry(te, output)
 			}
 			t.markDirty()
 			return
 		}
 	}
+}
+
+// CompleteToolCallFailed records a tool failure with full error text (logged) and a short UI summary.
+func (t *Turn) CompleteToolCallFailed(name, fullErr string) {
+	for i := len(t.ToolCalls) - 1; i >= 0; i-- {
+		te := t.ToolCalls[i]
+		if te.Status != StatusRunning {
+			continue
+		}
+		if name == "" || te.Name == name {
+			t.failToolEntry(te, fullErr)
+			t.markDirty()
+			return
+		}
+	}
+}
+
+func (t *Turn) failToolEntry(te *ToolEntry, fullErr string) {
+	fullErr = strings.TrimSpace(fullErr)
+	te.Status = StatusFailed
+	te.Error = fullErr
+	if fullErr == "" {
+		te.Summary = te.Name + " failed"
+		return
+	}
+	te.Summary = SummarizeToolError(te.Name, fullErr)
 }
 
 func (t *Turn) SetTasks(tasks []*TaskEntry) {
@@ -634,6 +660,14 @@ func (t *Turn) SetCompletionReport(summary, projectDir, acceptanceDetail string,
 
 func (t *Turn) AcceptanceDetailText() string { return t.acceptanceDetail }
 
+func (t *Turn) FailureReasonText() string { return t.failureReason }
+
+func (t *Turn) CompletionFailed() bool { return t.completionFailed }
+
+func (t *Turn) AcceptancePassed() bool { return t.acceptancePassed }
+
+func (t *Turn) AcceptanceTotalN() int { return t.acceptanceTotalN }
+
 func (t *Turn) HasAcceptanceChecklist() bool {
 	return len(t.acceptanceChecks) > 0 && !t.HasCompletion()
 }
@@ -683,12 +717,16 @@ func (t *Turn) HasCompletion() bool {
 	return strings.TrimSpace(t.projectDir) != "" || strings.TrimSpace(t.completionMsg) != ""
 }
 
-// ShouldShowCompletionPanel reports whether the pinned completion report should render.
+// ShouldShowCompletionPanel reports whether the completion report should render.
+// Active sub-tasks alone do not trigger it — only a real completion payload or a finished turn.
 func (t *Turn) ShouldShowCompletionPanel() bool {
 	if t == nil || t.IsChatMode() {
 		return false
 	}
-	return t.HasCompletion() || len(t.Tasks) > 0 || t.FinalStatus == TurnDone || t.FinalStatus == TurnError
+	if t.HasCompletion() {
+		return true
+	}
+	return t.FinalStatus == TurnDone || t.FinalStatus == TurnError
 }
 
 func (t *Turn) ReplyText() string       { return t.replyOutput.String() }
@@ -1049,12 +1087,21 @@ func (tl *TurnList) CombinedLines(prefix, suffix []string) []string {
 // ViewScroll renders prefix + transcript + suffix in one scrollable viewport.
 // The returned start index is the first visible line in the combined buffer.
 func (tl *TurnList) ViewScroll(viewportHeight int, prefix, suffix []string) (string, int) {
+	lines, start := tl.ViewScrollLines(viewportHeight, prefix, suffix)
+	if len(lines) == 0 {
+		return "", start
+	}
+	return strings.Join(lines, "\n"), start
+}
+
+// ViewScrollLines returns the visible slice of the combined scroll buffer.
+func (tl *TurnList) ViewScrollLines(viewportHeight int, prefix, suffix []string) ([]string, int) {
 	if viewportHeight < 1 {
 		viewportHeight = 3
 	}
 	allLines := tl.combinedViewportLines(prefix, suffix)
 	if len(allLines) == 0 {
-		return "", 0
+		return nil, 0
 	}
 	total := len(allLines)
 	start := 0
@@ -1065,7 +1112,7 @@ func (tl *TurnList) ViewScroll(viewportHeight int, prefix, suffix []string) (str
 	if end > total {
 		end = total
 	}
-	return strings.Join(allLines[start:end], "\n"), start
+	return allLines[start:end], start
 }
 
 func (tl *TurnList) AddTurn(id int, input string) *Turn {
@@ -1186,6 +1233,11 @@ func (t *Turn) render(width int, skipTasks bool, skipAcceptance bool) []string {
 			style = turnUserStyle
 		}
 		for _, line := range strings.Split(output, "\n") {
+			line = SanitizeTerminalTableLine(line)
+			if line == "" {
+				lines = append(lines, "")
+				continue
+			}
 			for _, wl := range wrapLine(line, cw) {
 				lines = append(lines, style.Render(wl))
 			}
@@ -1208,7 +1260,7 @@ func (t *Turn) render(width int, skipTasks bool, skipAcceptance bool) []string {
 		lines = append(lines, "")
 	}
 
-	if t.FinalStatus == TurnDone && len(t.fileChanges) > 0 {
+	if t.FinalStatus == TurnDone && len(t.fileChanges) > 0 && !t.HasCompletion() {
 		lines = append(lines, ChangePanelLines(t, width)...)
 	}
 
@@ -1242,7 +1294,7 @@ func (t *Turn) renderToolCalls(cw int) []string {
 		}
 		head := fmt.Sprintf("  %s %s", icon, tc.Name)
 		if tc.SubtaskID != "" {
-			head = fmt.Sprintf("  %s [task %s] %s", icon, tc.SubtaskID, tc.Name)
+			head = fmt.Sprintf("  %s (task %s) %s", icon, tc.SubtaskID, tc.Name)
 		}
 		for _, wl := range wrapLine(head, cw) {
 			lines = append(lines, style.Render(wl))
@@ -1262,7 +1314,9 @@ func (t *Turn) renderToolCalls(cw int) []string {
 		}
 		detail := tc.Summary
 		if tc.Status == StatusFailed && tc.Error != "" {
-			detail = tc.Error
+			detail = SummarizeToolError(tc.Name, tc.Error)
+		} else if tc.Status == StatusFailed && detail == "" {
+			detail = SummarizeToolError(tc.Name, tc.Summary)
 		}
 		if detail != "" {
 			for _, wl := range wrapLine("    → "+detail, cw) {
@@ -1374,8 +1428,11 @@ func (t *Turn) renderPipelineSteps(cw int) []string {
 }
 
 func truncateStr(s string, maxLen int) string {
-	if len(s) <= maxLen {
+	if maxLen <= 0 {
+		return ""
+	}
+	if ansi.StringWidth(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen] + "..."
+	return ansi.Truncate(s, maxLen, "")
 }

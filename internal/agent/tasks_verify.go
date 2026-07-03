@@ -39,12 +39,35 @@ func ensureVerificationTask(tasks []Task, instruction, verifyDir string, sess *s
 	if len(leaves) == 0 {
 		leaves = []string{tasks[len(tasks)-1].ID}
 	}
-	desc := verificationTaskDescription(verifyDir, instruction, sess)
+	desc := verificationTaskDescriptionForPlan(verifyDir, instruction, sess, tasks)
 	return append(tasks, Task{
 		ID:          nextNumericTaskID(tasks),
 		Description: desc,
 		DependsOn:   leaves,
 	})
+}
+
+// reconcileVerificationTask aligns an existing verify step with implementation-task focus.
+func reconcileVerificationTask(tasks []Task, instruction, verifyDir string, sess *session.Session) []Task {
+	if len(tasks) == 0 {
+		return tasks
+	}
+	desc := verificationTaskDescriptionForPlan(verifyDir, instruction, sess, tasks)
+	leaves := leafTaskIDs(tasks)
+	if len(leaves) == 0 {
+		leaves = []string{tasks[len(tasks)-1].ID}
+	}
+	for i := range tasks {
+		if !IsVerificationTask(tasks[i]) {
+			continue
+		}
+		tasks[i].Description = desc
+		if len(tasks[i].DependsOn) == 0 {
+			tasks[i].DependsOn = leaves
+		}
+		return tasks
+	}
+	return ensureVerificationTask(tasks, instruction, verifyDir, sess)
 }
 
 func findVerificationTask(tasks []Task) *Task {

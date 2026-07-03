@@ -40,3 +40,30 @@ func WorkingIndicator(frame int, label string, width int) string {
 	}
 	return strings.Join(out, "\n")
 }
+
+// WorkingIndicatorPlain renders the working line without lipgloss (safe for tview dialog band).
+func WorkingIndicatorPlain(frame int, label string, width int) string {
+	if label == "" {
+		label = "Working"
+	}
+	if width < 20 {
+		width = 80
+	}
+	f := spinnerFrames[frame%len(spinnerFrames)]
+	prefix := f + " "
+	prefixWidth := runewidth.StringWidth(prefix)
+	contentWidth := width - prefixWidth
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+	lines := WrapDisplayWidth(label, contentWidth)
+	if len(lines) == 0 {
+		return prefix + label
+	}
+	out := make([]string, len(lines))
+	out[0] = prefix + lines[0]
+	for i := 1; i < len(lines); i++ {
+		out[i] = strings.Repeat(" ", prefixWidth) + lines[i]
+	}
+	return strings.Join(out, "\n")
+}

@@ -18,10 +18,17 @@ type FileChange struct {
 	Removed int
 }
 
-var changeSummaryRE = regexp.MustCompile(`(?i)(?:wrote|edited|deleted)\s+(\S+)\s*(?:\(\+(\d+)(?:\s+-(\d+))?\)|\(-(\d+)\))?`)
+var changeSummaryRE = regexp.MustCompile(`(?i)(?:wrote|edited|updated|deleted)\s+(\S+)\s*(?:\(\+(\d+)(?:\s+-(\d+))?\)|\(-(\d+)\))?`)
+var changeAddRE = regexp.MustCompile(`\+(\d+)`)
+var changeDelRE = regexp.MustCompile(`-(\d+)`)
 
-// ParseChangeFromToolResult extracts path and +/- lines from tool output.
+// ParseChangeFromToolResult extracts path and +/- lines from mutation tool output.
 func ParseChangeFromToolResult(toolName, data string) (FileChange, bool) {
+	switch toolName {
+	case "write_file", "edit_file", "delete_file":
+	default:
+		return FileChange{}, false
+	}
 	data = strings.TrimSpace(data)
 	if data == "" {
 		return FileChange{}, false
@@ -37,16 +44,74 @@ func ParseChangeFromToolResult(toolName, data string) (FileChange, bool) {
 		if len(m) > 4 && m[4] != "" {
 			fmt.Sscanf(m[4], "%d", &fc.Removed)
 		}
-		return fc, fc.Path != ""
+		if !isValidFileChangePath(fc.Path) {
+			return FileChange{}, false
+		}
+		return fc, true
 	}
-	switch toolName {
-	case "write_file", "edit_file", "delete_file":
-		parts := strings.Fields(data)
-		if len(parts) >= 2 {
-			return FileChange{Path: normalizeChangePath(parts[len(parts)-1])}, true
+	if fc, ok := parseChangeBeforeParen(data); ok {
+		return fc, true
+	}
+	parts := strings.Fields(data)
+	if len(parts) >= 2 {
+		fc := FileChange{Path: normalizeChangePath(parts[len(parts)-1])}
+		if isValidFileChangePath(fc.Path) {
+			return fc, true
 		}
 	}
 	return FileChange{}, false
+}
+
+func parseChangeBeforeParen(data string) (FileChange, bool) {
+	idx := strings.Index(data, " (")
+	if idx <= 0 {
+		return FileChange{}, false
+	}
+	prefix := strings.TrimSpace(data[:idx])
+	parts := strings.Fields(prefix)
+	if len(parts) < 2 {
+		return FileChange{}, false
+	}
+	switch strings.ToLower(parts[0]) {
+	case "edited", "wrote", "updated", "deleted":
+	default:
+		return FileChange{}, false
+	}
+	fc := FileChange{Path: normalizeChangePath(parts[1])}
+	if !isValidFileChangePath(fc.Path) {
+		return FileChange{}, false
+	}
+	stats := data[idx:]
+	if m := changeAddRE.FindStringSubmatch(stats); len(m) > 1 {
+		fmt.Sscanf(m[1], "%d", &fc.Added)
+	}
+	if m := changeDelRE.FindStringSubmatch(stats); len(m) > 1 {
+		fmt.Sscanf(m[1], "%d", &fc.Removed)
+	}
+	return fc, true
+}
+
+func isValidFileChangePath(path string) bool {
+	path = strings.TrimSpace(path)
+	if path == "" || len(path) > 512 {
+		return false
+	}
+	if strings.ContainsAny(path, " \t\n\r") {
+		return false
+	}
+	if strings.HasSuffix(path, ")") || strings.HasSuffix(path, ",") || strings.HasSuffix(path, ";") {
+		return false
+	}
+	lower := strings.ToLower(path)
+	switch lower {
+	case "python", "python3", "bash", "sh", "node", "go", "color":
+		return false
+	}
+	if strings.Contains(path, "/") || strings.Contains(path, "\\") {
+		return true
+	}
+	ext := filepath.Ext(path)
+	return len(ext) >= 2 && len(ext) <= 10
 }
 
 func normalizeChangePath(p string) string {
@@ -59,7 +124,7 @@ func normalizeChangePath(p string) string {
 
 func (t *Turn) RecordFileChange(fc FileChange) {
 	fc.Path = normalizeChangePath(fc.Path)
-	if fc.Path == "" {
+	if fc.Path == "" || !isValidFileChangePath(fc.Path) {
 		return
 	}
 	for i := range t.fileChanges {
@@ -85,8 +150,8 @@ var (
 	changeDelStyle    = lipgloss.NewStyle().Foreground(lipgloss.Color("#F87171"))
 )
 
-// ChangePanelLines renders a summary of files modified in this turn.
-func ChangePanelLines(t *Turn, width int) []string {
+// FileChangeSectionLines renders indented file rows with +/- stats (no section header).
+func FileChangeSectionLines(t *Turn, width int) []string {
 	if t == nil || len(t.fileChanges) == 0 {
 		return nil
 	}
@@ -98,17 +163,56 @@ func ChangePanelLines(t *Turn, width int) []string {
 	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
 
 	var lines []string
-	lines = append(lines, changeHeaderStyle.Render("Files changed:"))
 	for _, fc := range changes {
+		if !isValidFileChangePath(fc.Path) {
+			continue
+		}
 		for _, row := range renderChangeRow(fc, cw) {
 			lines = append(lines, row)
 		}
 	}
+	return lines
+}
+
+// ChangePanelLines renders a summary of files modified in this turn.
+func ChangePanelLines(t *Turn, width int) []string {
+	if t == nil || len(t.fileChanges) == 0 {
+		return nil
+	}
+	rows := FileChangeSectionLines(t, width)
+	if len(rows) == 0 {
+		return nil
+	}
+	var lines []string
+	lines = append(lines, changeHeaderStyle.Render("Files changed:"))
+	lines = append(lines, rows...)
 	lines = append(lines, "")
 	return lines
 }
 
-func renderChangeRow(fc FileChange, width int) []string {
+// FileChangeSectionPlainLines returns plain-text file rows with +/- stats.
+func FileChangeSectionPlainLines(t *Turn, width int) []string {
+	if t == nil || len(t.fileChanges) == 0 {
+		return nil
+	}
+	if width < 30 {
+		width = 80
+	}
+	cw := width - 2
+	changes := append([]FileChange(nil), t.fileChanges...)
+	sort.Slice(changes, func(i, j int) bool { return changes[i].Path < changes[j].Path })
+
+	var lines []string
+	for _, fc := range changes {
+		if !isValidFileChangePath(fc.Path) {
+			continue
+		}
+		lines = append(lines, layoutChangeRowPlain(fc, cw))
+	}
+	return lines
+}
+
+func layoutChangeRowPlain(fc FileChange, width int) string {
 	path := normalizeChangePath(fc.Path)
 	statPlain := formatChangeStatPlain(fc.Added, fc.Removed)
 	statWidth := runewidth.StringWidth(statPlain)
@@ -125,7 +229,28 @@ func renderChangeRow(fc FileChange, width int) []string {
 	if pad < gap {
 		pad = gap
 	}
-	pathPart := changePathStyle.Render(path)
+	return indent + path + strings.Repeat(" ", pad) + statPlain
+}
+
+func renderChangeRow(fc FileChange, width int) []string {
+	path := normalizeChangePath(fc.Path)
+	statPlain := formatChangeStatPlain(fc.Added, fc.Removed)
+	statWidth := runewidth.StringWidth(statPlain)
+	indent := "  "
+	gap := 2
+	pathMax := width - runewidth.StringWidth(indent) - statWidth - gap
+	if pathMax < 16 {
+		pathMax = 16
+	}
+	displayPath := path
+	if runewidth.StringWidth(displayPath) > pathMax {
+		displayPath = TruncateMiddle(displayPath, pathMax)
+	}
+	pad := pathMax - runewidth.StringWidth(displayPath)
+	if pad < gap {
+		pad = gap
+	}
+	pathPart := changePathStyle.Render(displayPath)
 	statPart := renderChangeStatStyled(fc.Added, fc.Removed)
 	line := indent + pathPart + strings.Repeat(" ", pad) + statPart
 	return []string{line}

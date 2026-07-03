@@ -25,7 +25,8 @@ Respond in the same language as the user's request (Chinese if they wrote Chines
 Structure the summary with these sections (plain labels, no markdown headers):
 1. Changes & optimizations — what files/features were changed and what was improved in this session
 2. Next steps — concrete directions to optimize, extend, or harden the work further
-Be specific and actionable. Do not repeat the full acceptance checklist (shown separately). No markdown headers.`
+Be specific and actionable. Do not repeat the full acceptance checklist (shown separately).
+Use plain text only: no markdown (no bold stars, backticks, code fences, or # headings). Use section labels like "Changes & optimizations:" on their own lines.`
 
 const synthesizePartialSystem = `You write a session summary when a coding agent stopped before fully finishing.
 Respond in the same language as the user's request (Chinese if they wrote Chinese).
@@ -34,7 +35,7 @@ Structure the summary with these sections (plain labels, no markdown headers):
 2. Recommended solution — concrete steps to fix the issue and retry successfully
 3. Partial progress — what was already accomplished (if any)
 4. Next steps — optional follow-up optimizations after unblocking
-Be honest about partial progress. No markdown headers.`
+Be honest about partial progress. Use plain text only: no markdown (no bold stars, backticks, code fences, or # headings).`
 
 // looksLikeReviewInstruction detects analyze/review/check completeness requests.
 func looksLikeReviewInstruction(instruction string) bool {
@@ -139,23 +140,30 @@ func latestUserInstruction(sess *session.Session) string {
 }
 
 func extractConclusionFromSession(sess *session.Session, results []TaskResult) string {
+	var assistant string
+	if sess != nil {
+		entries := sess.EntriesCopy()
+		for i := len(entries) - 1; i >= 0; i-- {
+			e := entries[i]
+			if e.Role == "assistant" && strings.TrimSpace(e.Content) != "" {
+				assistant = strings.TrimSpace(e.Content)
+				break
+			}
+		}
+	}
+	if hasSubstantialConclusionText(assistant) {
+		return assistant
+	}
 	var parts []string
 	for _, r := range results {
 		if c := strings.TrimSpace(r.Content); c != "" {
 			parts = append(parts, c)
 		}
 	}
-	if sess != nil {
-		entries := sess.EntriesCopy()
-		for i := len(entries) - 1; i >= 0; i-- {
-			e := entries[i]
-			if e.Role == "assistant" && strings.TrimSpace(e.Content) != "" {
-				parts = append(parts, e.Content)
-				break
-			}
-		}
+	if len(parts) > 0 {
+		return strings.TrimSpace(strings.Join(parts, "\n\n"))
 	}
-	return strings.TrimSpace(strings.Join(parts, "\n\n"))
+	return assistant
 }
 
 // BuildFinalConclusion produces the user-facing completion text shown above the project path.

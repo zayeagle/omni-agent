@@ -407,6 +407,10 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 
 		allApproved := true
 		llmFinishReason := resp.FinishReason
+		if llmFinishReason == "length" {
+			a.logRun("llm", "turn %s output_truncated=true tool_calls=%d hint=use edit_file or smaller write_file payloads",
+				formatTurnCounter(turn+1, a.maxTurns), len(toolCalls))
+		}
 		for i, tc := range toolCalls {
 			msgCh <- ToolCallMsg{
 				Name:      tc.Name,
@@ -438,7 +442,8 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 
 			if tc.Name == "shell_exec" {
 				if blockMsg := blockShellSourceRead(strings.TrimSpace(fmt.Sprint(tc.Arguments["cmd"]))); blockMsg != "" {
-					turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 72), false)
+					a.logToolFailure("tool_guard", tc.Name, tc.Arguments, blockMsg)
+					turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(blockMsg), false)
 					a.session.Add(session.Entry{
 						Timestamp: time.Now(),
 						Role:      "tool",
@@ -460,7 +465,8 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 
 			// Greenfield: block writes outside deliverables workspace
 			if blockMsg, ok := a.validateWorkspacePath(tc.Name, tc.Arguments); !ok {
-				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
+				a.logToolFailure("tool_guard", tc.Name, tc.Arguments, blockMsg)
+				turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(blockMsg), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -481,7 +487,8 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 
 			// Legacy: block standalone-app pollution at repo root / new packages
 			if blockMsg, ok := a.validateLegacyWrite(tc.Name, tc.Arguments); !ok {
-				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
+				a.logToolFailure("tool_guard", tc.Name, tc.Arguments, blockMsg)
+				turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(blockMsg), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -505,8 +512,9 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 					if llmFinishReason == "length" {
 						blockMsg += "\nHint: output hit max_tokens — write smaller files or use edit_file on existing files."
 					}
-					a.logRun("tool_guard", "blocked write_file %s", SummarizeToolArgsForLog(tc.Name, tc.Arguments))
-					turnLog.addTool(tc.Name, "guard:"+truncateForDigest(blockMsg, 80), false)
+					a.logToolFailure("tool_guard", tc.Name, tc.Arguments, blockMsg)
+					a.logRun("tool_guard", "write_file %s finish_reason=%s", formatToolArgsDiag(tc.Arguments), llmFinishReason)
+					turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(blockMsg), false)
 					a.session.Add(session.Entry{
 						Timestamp: time.Now(),
 						Role:      "tool",
@@ -527,8 +535,9 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			}
 
 			if blockMsg, ok := a.validateTestFileWrite(tc.Name, tc.Arguments); !ok {
-				a.logRun("tool_guard", "blocked write_file _test.go %s", SummarizeToolArgsForLog(tc.Name, tc.Arguments))
-				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
+				a.logToolFailure("tool_guard", tc.Name, tc.Arguments, blockMsg)
+				a.logRun("tool_guard", "blocked write_file _test.go %s", formatToolArgsDiag(tc.Arguments))
+				turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(blockMsg), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -548,8 +557,8 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			}
 
 			if blockMsg, ok := a.guardRedundantRead(tc.Name, tc.Arguments); !ok {
-				a.logRun("read_guard", "blocked %s %s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments))
-				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
+				a.logToolFailure("read_guard", tc.Name, tc.Arguments, blockMsg)
+				turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(blockMsg), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -718,8 +727,8 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 					a.noteWriteFileResult(path, content, true)
 				}
 			} else {
-				a.logRun("tool", "%s FAIL %s err=%s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments), result.Error)
-				turnLog.addTool(tc.Name, truncateForDigest(result.Error, 120), false)
+				a.logToolFailure("tool", tc.Name, tc.Arguments, result.Error)
+				turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(result.Error), false)
 			}
 
 			tcEntry := session.ToolCallEntry{

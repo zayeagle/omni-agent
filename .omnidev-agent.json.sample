@@ -9,6 +9,7 @@
   "timeout":     0,
   "max_turns":   0,
   "log_level":   "info",
+  "tui_backend": "tview",
   "session_dir": ".ai_history/sessions/",
   "context_max_tokens": 120000,
   "context_summarize_threshold": 0.95,

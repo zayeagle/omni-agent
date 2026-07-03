@@ -21,19 +21,7 @@ func (t *Turn) PendingToolName() string {
 // SummarizeToolResult returns a short display string for the TUI (not full tool payload).
 func SummarizeToolResult(toolName string, success bool, data, errMsg string) string {
 	if !success {
-		if toolName == "shell_exec" {
-			combined := errMsg
-			if data != "" {
-				combined = errMsg + "\n" + data
-			}
-			if s := summarizeGoTestOutput(combined); s != "" {
-				return s
-			}
-			if idx := strings.Index(errMsg, "\n"); idx > 0 {
-				return truncateDisplay(strings.TrimSpace(errMsg[:idx]), 120)
-			}
-		}
-		return truncateDisplay(errMsg, 120)
+		return SummarizeToolError(toolName, errMsg)
 	}
 	switch toolName {
 	case "read_file":
@@ -141,6 +129,49 @@ func summarizeFileChange(data string) string {
 		return "file changed"
 	}
 	return truncateDisplay(data, 160)
+}
+
+// SummarizeToolError returns a one-line UI message; full details belong in the run log.
+func SummarizeToolError(toolName, errMsg string) string {
+	errMsg = strings.TrimSpace(errMsg)
+	if errMsg == "" {
+		return toolName + " failed"
+	}
+	if toolName == "shell_exec" {
+		if s := summarizeGoTestOutput(errMsg); s != "" {
+			return s + "（详见运行日志）"
+		}
+	}
+	first := firstMeaningfulLine(errMsg)
+	first = stripBlockedPrefix(first)
+	if first == "" {
+		first = toolName + " failed"
+	}
+	if len([]rune(first)) > 72 {
+		first = string([]rune(first)[:69]) + "…"
+	}
+	if strings.Contains(errMsg, "\n") || len(errMsg) > len(first)+4 {
+		return first + "（详见运行日志）"
+	}
+	return first
+}
+
+func firstMeaningfulLine(s string) string {
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(strings.ToLower(line), "hint:") {
+			return line
+		}
+	}
+	return strings.TrimSpace(s)
+}
+
+func stripBlockedPrefix(s string) string {
+	const p = "BLOCKED: "
+	if strings.HasPrefix(s, p) {
+		return strings.TrimSpace(s[len(p):])
+	}
+	return s
 }
 
 func truncateDisplay(s string, max int) string {

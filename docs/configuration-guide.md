@@ -33,7 +33,15 @@ Running a **pre-built** binary (`make install`, release artifact, or `scripts/in
 
 ### TUI terminal requirements
 
-The interactive UI uses [Bubbletea](https://github.com/charmbracelet/bubbletea) with **alternate screen** mode.
+The interactive UI supports two drivers: **[tview](https://github.com/rivo/tview)** (default, stable layout on WSL/Windows Terminal) and **[Bubbletea](https://github.com/charmbracelet/bubbletea)** (legacy alt-screen). Press **Ctrl+T** in either driver to hot-swap without losing session state.
+
+| Setting | Values | Default |
+|---------|--------|---------|
+| `tui_backend` (config) | `tview`, `bubbletea` (+ aliases) | `tview` |
+| `OMNIDEV_TUI_BACKEND` (env) | same as above | overrides config |
+| `OMNIDEV_TUI_MODE` | `alt` (Bubbletea only), `inline` | `alt` |
+
+Bubbletea uses **alternate screen** mode when `OMNIDEV_TUI_MODE=alt`.
 
 | Requirement | Details |
 |-------------|---------|
@@ -125,6 +133,7 @@ The sample `.omnidev-agent.json.sample` is committed; generated configs are giti
 | `timeout` | `OMNIDEV_TIMEOUT` | `0` | HTTP timeout (seconds); `0` = SDK default |
 | `max_turns` | `OMNIDEV_MAX_TURNS` | `0` (unlimited) | Max agent tool-loop turns; `0` or `-1` = unlimited |
 | `log_level` | `OMNIDEV_LOG_LEVEL` | `info` | Log level |
+| `tui_backend` | `OMNIDEV_TUI_BACKEND` | `tview` | TUI driver: `tview` / `bubbletea` (aliases: `tv`, `bubble`, `bt`) |
 | `session_dir` | `OMNIDEV_SESSION_DIR` | `.ai_history/sessions/` | **Runtime** session snapshots |
 | `context_max_tokens` | `OMNIDEV_CONTEXT_MAX_TOKENS` | `120000` | Context window cap (token estimate) |
 | `context_summarize_threshold` | `OMNIDEV_CONTEXT_SUMMARIZE_THRESHOLD` | `0.95` | Compress early history when usage exceeds this fraction of cap (**95%** default) |

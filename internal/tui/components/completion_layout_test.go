@@ -21,10 +21,14 @@ func TestCompletionPanelLayout_NoDuplicateTasks(t *testing.T) {
 
 func TestCompletionLogLines(t *testing.T) {
 	done := NewTurn(1, "x")
-	done.SetCompletion("summary", "/tmp")
+	done.SetCompletion("Changes done.\nNext: test locally.", "/tmp")
 	lines := CompletionLogLines(done)
-	if len(lines) == 0 || !strings.Contains(lines[0], "Task completed") {
+	body := strings.Join(lines, "\n")
+	if len(lines) == 0 || !strings.Contains(body, "Task completed") {
 		t.Fatalf("want completed log, got %v", lines)
+	}
+	if !strings.Contains(body, "Summary") || !strings.Contains(body, "Changes done") {
+		t.Fatalf("want summary in completion log, got:\n%s", body)
 	}
 
 	fail := NewTurn(2, "x")

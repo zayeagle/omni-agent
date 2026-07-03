@@ -18,9 +18,12 @@ func TestCompletionPanelInsideScrollSuffix(t *testing.T) {
 	)
 
 	ex := m.scrollExtras()
-	joined := strings.Join(ex.suffix, "\n")
+	joined := strings.Join(m.tviewScrollSuffix(ex), "\n")
 	if !strings.Contains(joined, "Task completed") {
 		t.Fatalf("completion log should be in scroll suffix, got:\n%s", joined)
+	}
+	if !strings.Contains(joined, "Summary") || !strings.Contains(joined, "Changes done") {
+		t.Fatalf("completion summary should be in scroll suffix, got:\n%s", joined)
 	}
 	if strings.Contains(joined, "Completed sub-tasks") {
 		t.Fatalf("scroll suffix must not duplicate task list:\n%s", joined)
@@ -38,7 +41,7 @@ func TestTaskPanelAndCompletionLogNoDuplicateTasks(t *testing.T) {
 	turn.SetCompletionReport("", "", "", false, 0, 2, true, "incomplete")
 
 	ex := m.scrollExtras()
-	joined := strings.Join(ex.suffix, "\n")
+	joined := strings.Join(m.tviewScrollSuffix(ex), "\n")
 	if strings.Count(joined, "To-dos") != 1 {
 		t.Fatalf("expected exactly one To-dos block, got:\n%s", joined)
 	}
@@ -83,8 +86,12 @@ func TestUnifiedScrollRegionHeightIgnoresCompletionPanel(t *testing.T) {
 		t.Fatal("completion panel must not reserve fixed layout lines")
 	}
 	ex := m.scrollExtras()
-	full := m.turns.CombinedLines(ex.prefix, ex.suffix)
-	if !strings.Contains(strings.Join(full, "\n"), "Task incomplete") {
-		t.Fatal("expected completion log line in scroll buffer")
+	full := m.turns.CombinedLines(ex.prefix, m.tviewScrollSuffix(ex))
+	joined := strings.Join(full, "\n")
+	if !strings.Contains(joined, "Task completed") && !strings.Contains(joined, "Task incomplete") {
+		t.Fatal("expected completion report in scroll buffer")
+	}
+	if !strings.Contains(joined, "Summary") {
+		t.Fatal("expected summary section in scroll buffer")
 	}
 }

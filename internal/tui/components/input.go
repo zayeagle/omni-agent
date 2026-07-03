@@ -22,6 +22,15 @@ type InputLine struct {
 	histIdx int
 }
 
+// InputPlainView is an unstyled input layout for alternate TUI backends (tview).
+type InputPlainView struct {
+	Lines      []string
+	CursorRow  int
+	CursorCol  int // display-width column on CursorRow
+	ShowCursor bool
+	Disabled   bool
+}
+
 func NewInputLine() *InputLine {
 	return &InputLine{
 		text:    make([]rune, 0),
@@ -120,6 +129,86 @@ func (il *InputLine) HistNext() {
 }
 
 const inputMinLines = 3
+
+const inputCursorMarker = "\x00"
+
+// PlainView renders the input without lipgloss and reports cursor coordinates.
+func (il *InputLine) PlainView(disabled, hasTurns bool, width int) InputPlainView {
+	if width < 20 {
+		width = 80
+	}
+	prompt := "→ "
+	promptWidth := 2
+	contentWidth := width - promptWidth
+	if contentWidth < 10 {
+		contentWidth = 10
+	}
+
+	result := InputPlainView{Disabled: disabled}
+	placeholder := "Type a message and press Enter"
+	if hasTurns {
+		placeholder = "Add a follow-up"
+	}
+	if disabled {
+		placeholder = "Agent working… (/yolo or Ctrl+Y to toggle mode)"
+	}
+
+	if disabled {
+		lines := WrapDisplayWidth(placeholder, contentWidth)
+		result.Lines = padPlainLines(renderPlainInputLines(prompt, promptWidth, lines), inputMinLines)
+		return result
+	}
+
+	if len(il.text) == 0 {
+		lines := WrapDisplayWidth(placeholder, contentWidth)
+		result.Lines = padPlainLines(renderPlainInputLines(prompt, promptWidth, lines), inputMinLines)
+		result.ShowCursor = true
+		result.CursorRow = 0
+		result.CursorCol = promptWidth
+		return result
+	}
+
+	before := string(il.text[:il.cursor])
+	after := ""
+	cur := ' '
+	if il.cursor < len(il.text) {
+		cur = il.text[il.cursor]
+		after = string(il.text[il.cursor+1:])
+	}
+	plain := before + inputCursorMarker + after
+	wrapped := WrapDisplayWidth(plain, contentWidth)
+	result.Lines = padPlainLines(renderPlainInputLines(prompt, promptWidth, wrapped), inputMinLines)
+	result.ShowCursor = true
+
+	for row, line := range result.Lines {
+		if idx := strings.Index(line, inputCursorMarker); idx >= 0 {
+			result.CursorRow = row
+			result.CursorCol = ansi.StringWidth(line[:idx])
+			result.Lines[row] = strings.Replace(line, inputCursorMarker, string(cur), 1)
+			break
+		}
+	}
+	return result
+}
+
+func renderPlainInputLines(prompt string, promptWidth int, lines []string) []string {
+	if len(lines) == 0 {
+		return []string{prompt}
+	}
+	out := make([]string, len(lines))
+	out[0] = prompt + lines[0]
+	for i := 1; i < len(lines); i++ {
+		out[i] = strings.Repeat(" ", promptWidth) + lines[i]
+	}
+	return out
+}
+
+func padPlainLines(lines []string, minLines int) []string {
+	for len(lines) < minLines {
+		lines = append(lines, "")
+	}
+	return lines
+}
 
 func (il *InputLine) View(disabled, hasTurns bool, width int) string {
 	if width < 20 {

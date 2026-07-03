@@ -24,9 +24,9 @@ func (m *model) ensureTurnCompletionPanel(t *components.Turn) {
 				)
 				return
 			}
-			summary := "任务已完成。详见上方执行记录与验收结果。"
+			summary := components.BuildTurnCompletionFallback(t)
 			if failed {
-				summary = "任务未成功完成。请查看上方失败原因与验收报告。"
+				summary = components.BuildTurnCompletionFailedFallback(t)
 			} else if len(t.Tasks) > 0 {
 				t.FinalizeTasksOnComplete()
 			}

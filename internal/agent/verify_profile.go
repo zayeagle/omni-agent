@@ -10,6 +10,14 @@ import (
 
 // resolveVerifyProfile picks checks from session activity, user intent, and workspace manifests.
 func resolveVerifyProfile(instruction, dir string, sess *session.Session) projectKind {
+	return resolveVerifyProfileForPlan(instruction, dir, sess, nil)
+}
+
+// resolveVerifyProfileForPlan prefers implementation-task focus over stale HTML heuristics.
+func resolveVerifyProfileForPlan(instruction, dir string, sess *session.Session, tasks []Task) projectKind {
+	if k := inferVerifyProfileFromTasks(tasks); k != projectUnknown {
+		return k
+	}
 	if k := inferVerifyProfileFromSession(sess, dir); k != projectUnknown {
 		return k
 	}
@@ -23,7 +31,16 @@ func (a *Agent) verifyProfile(instruction string) projectKind {
 // inferVerifyProfile picks mechanical checks from workspace manifests and user intent.
 func inferVerifyProfile(instruction, dir string) projectKind {
 	dir = strings.TrimSpace(dir)
-	if isDeliverablesWebWorkspace(dir) && !explicitGoIntent(strings.ToLower(instruction)) {
+	lower := strings.ToLower(instruction)
+	if dir != "" && mentionsPythonWork(lower) && hasPythonSources(dir) {
+		return projectPython
+	}
+	if dir != "" {
+		if k := detectProjectKind(dir); k == projectPython && isDeliverablesWebWorkspace(dir) && !mentionsWebWork(lower) {
+			return projectPython
+		}
+	}
+	if isDeliverablesWebWorkspace(dir) && !explicitGoIntent(lower) && !mentionsPythonWork(lower) {
 		return projectStaticWeb
 	}
 	if htmlPrimaryDeliverable(instruction, dir) {
@@ -35,11 +52,67 @@ func inferVerifyProfile(instruction, dir string) projectKind {
 	return projectUnknown
 }
 
+func inferVerifyProfileFromTasks(tasks []Task) projectKind {
+	py, web, goScore := 0, 0, 0
+	for _, t := range implementationTasks(tasks) {
+		d := strings.ToLower(strings.TrimSpace(t.Description))
+		if d == "" {
+			continue
+		}
+		if mentionsPythonWork(d) {
+			py += 3
+		}
+		if mentionsWebWork(d) {
+			web += 3
+		}
+		if mentionsGoWork(d) {
+			goScore += 3
+		}
+	}
+	if py > web && py >= goScore && py > 0 {
+		return projectPython
+	}
+	if goScore > web && goScore > py && goScore > 0 {
+		return projectGo
+	}
+	if web > py && web >= goScore && web > 0 {
+		return projectStaticWeb
+	}
+	return projectUnknown
+}
+
+func mentionsPythonWork(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, ".py") ||
+		strings.Contains(s, "python") ||
+		strings.Contains(s, "compileall") ||
+		strings.Contains(s, "pytest")
+}
+
+func mentionsWebWork(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, ".html") ||
+		strings.Contains(s, ".css") ||
+		strings.Contains(s, ".js") ||
+		strings.Contains(s, "html/css") ||
+		strings.Contains(s, "markup") ||
+		strings.Contains(s, "index.html") ||
+		strings.Contains(s, "deliverables exist")
+}
+
+func mentionsGoWork(s string) bool {
+	s = strings.ToLower(s)
+	return strings.Contains(s, ".go") ||
+		strings.Contains(s, "go build") ||
+		strings.Contains(s, "go test") ||
+		strings.Contains(s, "golang")
+}
+
 func inferVerifyProfileFromSession(sess *session.Session, dir string) projectKind {
 	if sess == nil {
 		return projectUnknown
 	}
-	htmlOps, goOps := 0, 0
+	htmlOps, goOps, pyOps := 0, 0, 0
 	for _, e := range sess.EntriesCopy() {
 		if e.Role != "tool" {
 			continue
@@ -57,11 +130,19 @@ func inferVerifyProfileFromSession(sess *session.Session, dir string) projectKin
 					htmlOps++
 				case strings.HasSuffix(path, ".go"):
 					goOps++
+				case strings.HasSuffix(path, ".py"):
+					pyOps++
 				}
 			}
 		}
 	}
-	if htmlOps > 0 && htmlOps >= goOps {
+	if pyOps > 0 && pyOps >= htmlOps && pyOps >= goOps {
+		return projectPython
+	}
+	if goOps > 0 && goOps > htmlOps {
+		return projectGo
+	}
+	if htmlOps > 0 && htmlOps >= goOps && htmlOps >= pyOps {
 		return projectStaticWeb
 	}
 	if isDeliverablesWebWorkspace(dir) && hasHTMLFiles(dir) {
@@ -107,8 +188,7 @@ func htmlPrimaryDeliverable(instruction, dir string) bool {
 		strings.Contains(lower, "web page") ||
 		strings.Contains(lower, "browser") ||
 		strings.Contains(lower, "static page") ||
-		strings.Contains(lower, "index.html") ||
-		(strings.Contains(lower, "snake") && (strings.Contains(lower, "game") || strings.Contains(lower, "游戏")))
+		strings.Contains(lower, "index.html")
 	if !htmlIntent {
 		return false
 	}
@@ -168,7 +248,16 @@ func hasGoSourceFiles(dir string) bool {
 
 // verificationTaskDescription builds the auto-appended verify sub-task text for the workspace.
 func verificationTaskDescription(verifyDir, instruction string, sess *session.Session) string {
-	switch resolveVerifyProfile(instruction, verifyDir, sess) {
+	return verificationTaskDescriptionForPlan(verifyDir, instruction, sess, nil)
+}
+
+func verificationTaskDescriptionForPlan(verifyDir, instruction string, sess *session.Session, tasks []Task) string {
+	kind := resolveVerifyProfileForPlan(instruction, verifyDir, sess, tasks)
+	return verificationTaskDescriptionForKind(kind, instruction)
+}
+
+func verificationTaskDescriptionForKind(kind projectKind, instruction string) string {
+	switch kind {
 	case projectStaticWeb:
 		return verificationTaskPrefix + " confirm HTML/CSS/JS deliverables exist and are valid; fix broken markup or missing assets (no compile step)"
 	case projectNode:

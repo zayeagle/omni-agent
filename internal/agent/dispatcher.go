@@ -198,7 +198,6 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 	var tasks []Task
 	if d.agent.ShouldSkipLLMPlan(instruction) {
 		tasks = []Task{{ID: "1", Description: instruction}}
-		tasks = ensureVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session)
 		d.agent.logRun("dispatch", "funnel: skipped LLM plan (simple task)")
 	} else {
 		var err error
@@ -214,6 +213,7 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 	tasks = refineTaskPlan(tasks, instruction, nil)
 	tasks = attachTaskContracts(tasks)
 	tasks = d.maybeCollapseSingleFilePlan(tasks, instruction)
+	tasks = reconcileVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session)
 
 	cp = &Checkpoint{
 		Phase:          CheckpointDecomposed,
@@ -482,7 +482,7 @@ Multi-task example:
 		tasks = []Task{{ID: "1", Description: instruction}}
 	}
 	tasks = refineTaskPlan(tasks, instruction, nil)
-	return ensureVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session), nil
+	return reconcileVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session), nil
 }
 
 // dispatchWithReplan runs the planner after interrupt follow-up, preserving completed work when appropriate.
@@ -502,6 +502,7 @@ func (d *TaskDispatcher) dispatchWithReplan(ctx context.Context, instruction str
 		return d.dispatchWithCheckpoint(ctx, instruction, cp, msgCh)
 	}
 	tasks = refineTaskPlan(tasks, instruction, cp)
+	tasks = reconcileVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session)
 	if tasksContainVagueImplementation(tasks) {
 		if repaired := repairCheckpointTasks(cp, instruction); !tasksContainVagueImplementation(repaired) {
 			tasks = repaired

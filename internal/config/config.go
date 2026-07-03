@@ -57,6 +57,8 @@ type Config struct {
 	SkillsDirs []string `json:"skills_dirs"`
 	// MCP (Model Context Protocol) stdio servers → extra agent tools
 	MCPServers map[string]mcp.ServerConfig `json:"mcp_servers"`
+	// TUI driver: tview (default) | bubbletea — env OMNIDEV_TUI_BACKEND overrides
+	TUIBackend string `json:"tui_backend"`
 }
 
 // Load is the legacy entry point used by tests and simple setups.

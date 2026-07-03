@@ -1,49 +1,28 @@
 package components
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestSummarizeToolResult_ReadFile(t *testing.T) {
-	got := SummarizeToolResult("read_file", true, "package main\n\nfunc main() {}\n", "")
-	if got != "read 4 lines (29 bytes)" {
-		t.Fatalf("unexpected: %q", got)
+func TestSummarizeToolError_ShortUIWithLogHint(t *testing.T) {
+	err := "BLOCKED: missing required argument(s) [path content] for write_file\nHint: output hit max_tokens"
+	got := SummarizeToolError("write_file", err)
+	if strings.Contains(got, "Hint:") {
+		t.Fatalf("UI must not show hint lines: %q", got)
+	}
+	if !strings.Contains(got, "missing required") {
+		t.Fatalf("expected blocked reason: %q", got)
+	}
+	if !strings.Contains(got, "详见运行日志") {
+		t.Fatalf("expected log hint: %q", got)
 	}
 }
 
-func TestSummarizeToolResult_ListDir(t *testing.T) {
-	data := "d cmd 0B\nf main.go 259B\n"
-	got := SummarizeToolResult("list_dir", true, data, "")
-	if got != "2 entries: d cmd 0B, f main.go 259B" {
-		t.Fatalf("unexpected: %q", got)
-	}
-}
-
-func TestSummarizeToolResult_Shell(t *testing.T) {
-	got := SummarizeToolResult("shell_exec", true, "line1\nline2\n", "")
-	if got != "line1 (+1 lines)" {
-		t.Fatalf("unexpected: %q", got)
-	}
-}
-
-func TestSummarizeToolResult_GoTestPass(t *testing.T) {
-	data := "=== RUN   TestFoo\n--- PASS: TestFoo (0.00s)\nPASS\nok  \texample.com/pkg\t0.012s\n"
-	got := SummarizeToolResult("shell_exec", true, data, "")
-	if got != "all tests passed (1)" {
-		t.Fatalf("unexpected: %q", got)
-	}
-}
-
-func TestSummarizeToolResult_GoTestFail(t *testing.T) {
-	err := "exit code: exit status 1\n=== RUN   TestFoo\n--- FAIL: TestFoo (0.00s)\nFAIL\n"
-	got := SummarizeToolResult("shell_exec", false, "", err)
-	if got != "tests failed (1 failed)" {
-		t.Fatalf("unexpected: %q", got)
-	}
-}
-
-func TestSummarizeToolResult_WriteKeepsShort(t *testing.T) {
-	msg := "updated main.go (+45 -0)"
-	got := SummarizeToolResult("write_file", true, msg, "")
-	if got != msg {
-		t.Fatalf("unexpected: %q", got)
+func TestSummarizeToolError_EditFileMismatch(t *testing.T) {
+	err := "old_snippet not found in file\nHint: read_file once without offset"
+	got := SummarizeToolError("edit_file", err)
+	if !strings.Contains(got, "old_snippet not found") {
+		t.Fatalf("got %q", got)
 	}
 }

@@ -293,6 +293,9 @@ func mergeEnv(dst *Config) {
 			dst.PipelinePlanMode = n
 		}
 	}
+	if v := os.Getenv("OMNIDEV_TUI_BACKEND"); v != "" {
+		dst.TUIBackend = v
+	}
 }
 
 // applyNonZero copies src values to dst only when the src value is non-zero.

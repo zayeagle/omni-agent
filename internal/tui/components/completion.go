@@ -90,36 +90,21 @@ func CompletionPanelLayout(t *Turn, width int) CompletionPanel {
 
 	if detail := strings.TrimSpace(t.acceptanceDetail); detail != "" {
 		lines = append(lines, completionSectionStyle.Render("Acceptance results"))
-		lines = append(lines, renderPlainBlock(detail, inner, completionTextStyle)...)
+		lines = append(lines, RenderMarkdownBlock(detail, inner, completionTextStyle)...)
 		lines = append(lines, "")
 	}
 
 	if reason := strings.TrimSpace(t.failureReason); reason != "" && !isIterationLimitReason(reason) {
 		lines = append(lines, completionSectionStyle.Render("Failure reason"))
-		lines = append(lines, renderPlainBlock(reason, inner, completionReasonTextStyle)...)
+		lines = append(lines, RenderMarkdownBlock(reason, inner, completionReasonTextStyle)...)
 		lines = append(lines, "")
 	}
 
-	if summary := strings.TrimSpace(t.completionMsg); summary != "" {
-		lines = append(lines, completionSectionStyle.Render("Summary"))
-		boxStyle := completionBoxStyle
-		if completionKindOf(t) == completionIncomplete {
-			boxStyle = completionMutedBoxStyle
-		}
-		rows := renderPlainBlock(summary, inner, completionTextStyle)
-		if len(rows) > 0 {
-			lines = append(lines, boxStyle.Width(boxWidth).Render(strings.Join(rows, "\n")))
-		}
-		lines = append(lines, "")
+	boxStyle := completionBoxStyle
+	if completionKindOf(t) == completionIncomplete {
+		boxStyle = completionMutedBoxStyle
 	}
-
-	if t.projectDir != "" {
-		lines = append(lines, completionSectionStyle.Render("Project location"))
-		for _, wl := range WrapDisplayWidth(t.projectDir, inner) {
-			lines = append(lines, completionTextStyle.Render("  "+wl))
-		}
-		lines = append(lines, "")
-	}
+	appendCompletionTailWithDividers(&lines, t, width, boxWidth, inner, boxStyle)
 
 	out.Lines = lines
 	return out
@@ -163,11 +148,38 @@ func formatAcceptanceHeader(passed bool, passedN, totalN int) string {
 	return fmt.Sprintf("Acceptance %s %d/%d", status, passedN, totalN)
 }
 
-// CompletionLogLines renders a single task-done line at the tail of the scroll area.
+// CompletionScrollLines renders the full completion report at the tail of the scroll viewport.
+func CompletionScrollLines(t *Turn, width int) []string {
+	if t == nil || t.IsChatMode() || !t.ShouldShowCompletionPanel() {
+		return nil
+	}
+	panel := CompletionPanelLayout(t, width)
+	if len(panel.Lines) == 0 {
+		return CompletionLogLines(t)
+	}
+	return panel.Lines
+}
+
+func capCompletionLines(lines []string, maxLines int) []string {
+	if maxLines <= 0 || len(lines) <= maxLines {
+		return lines
+	}
+	out := append([]string(nil), lines[:maxLines]...)
+	out = append(out, completionSectionStyle.Render("… use F2 or /copy for full report"))
+	out = append(out, "")
+	return out
+}
+
+// CompletionLogLines renders a minimal task-done line (fallback when panel is empty).
 func CompletionLogLines(t *Turn) []string {
 	if t == nil || t.IsChatMode() || !t.HasCompletion() {
 		return nil
 	}
+	inner := 76
+	if inner < 20 {
+		inner = 20
+	}
+	width := inner + 4
 	kind := completionKindOf(t)
 	if kind == completionSuccess && t.acceptanceTotalN > 0 && !t.acceptancePassed {
 		kind = completionIncomplete
@@ -184,7 +196,10 @@ func CompletionLogLines(t *Turn) []string {
 			}
 			lines = append(lines, "")
 		}
+		appendCompletionTailWithDividers(&lines, t, width, inner+4, inner, completionMutedBoxStyle)
 		return lines
 	}
-	return []string{completionHeaderStyle.Render("✓ Task completed"), ""}
+	lines := []string{completionHeaderStyle.Render("✓ Task completed"), ""}
+	appendCompletionTailWithDividers(&lines, t, width, inner+4, inner, completionBoxStyle)
+	return lines
 }

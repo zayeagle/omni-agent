@@ -49,9 +49,16 @@ func TestHasSubstantialConclusionText(t *testing.T) {
 
 func TestExtractConclusionFromSession(t *testing.T) {
 	s := session.New()
-	s.AddWithState("assistant", "Final: snake logic complete.", "", 0)
+	s.AddWithState("assistant", "Final: snake logic complete with enough detail for the user to understand the outcome.", "", 0)
 	got := extractConclusionFromSession(s, []TaskResult{{TaskID: "1", Content: "Checked domain layer."}})
-	if !strings.Contains(got, "Final:") || !strings.Contains(got, "Checked domain") {
+	if got != "Final: snake logic complete with enough detail for the user to understand the outcome." {
+		t.Fatalf("expected assistant-only conclusion, got: %q", got)
+	}
+}
+
+func TestExtractConclusionFromSession_FallsBackToSubTasks(t *testing.T) {
+	got := extractConclusionFromSession(nil, []TaskResult{{TaskID: "1", Content: "Checked domain layer."}})
+	if got != "Checked domain layer." {
 		t.Fatalf("unexpected extract: %q", got)
 	}
 }

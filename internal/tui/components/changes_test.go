@@ -5,6 +5,22 @@ import (
 	"testing"
 )
 
+func TestParseChangeFromToolResult_RejectsGarbage(t *testing.T) {
+	cases := []struct {
+		tool, data string
+	}{
+		{"read_file", "read 32 lines (1228 bytes)"},
+		{"shell_exec", "python3 snake.py (+8 -1)"},
+		{"edit_file", "overlay color) (+8 -1)"},
+		{"edit_file", "确定是否会增长 (+1)"},
+	}
+	for _, tc := range cases {
+		if _, ok := ParseChangeFromToolResult(tc.tool, tc.data); ok {
+			t.Fatalf("expected reject for %q %q", tc.tool, tc.data)
+		}
+	}
+}
+
 func TestParseChangeFromToolResult(t *testing.T) {
 	fc, ok := ParseChangeFromToolResult("edit_file", "edited internal/agent/loop.go (+12 -3)")
 	if !ok || fc.Path != "internal/agent/loop.go" || fc.Added != 12 || fc.Removed != 3 {
@@ -13,6 +29,10 @@ func TestParseChangeFromToolResult(t *testing.T) {
 	fc, ok = ParseChangeFromToolResult("edit_file", "edited ./deliverables/foo.go (+5)")
 	if !ok || fc.Path != "deliverables/foo.go" || fc.Added != 5 {
 		t.Fatalf("normalized path: %+v ok=%v", fc, ok)
+	}
+	fc, ok = ParseChangeFromToolResult("write_file", "updated deliverables/snake-game/snake.py (+782 -526)")
+	if !ok || fc.Path != "deliverables/snake-game/snake.py" || fc.Added != 782 || fc.Removed != 526 {
+		t.Fatalf("updated verb: %+v ok=%v", fc, ok)
 	}
 }
 

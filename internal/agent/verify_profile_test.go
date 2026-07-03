@@ -55,3 +55,40 @@ func TestInferVerifyProfile_DeliverablesHTMLOverridesGoMod(t *testing.T) {
 		t.Fatal("deliverables HTML workspace should use static web profile")
 	}
 }
+
+func TestResolveVerifyProfileForPlan_PythonImplOverridesDeliverablesHTML(t *testing.T) {
+	dir := t.TempDir()
+	deliverables := filepath.Join(dir, "deliverables", "snake-game")
+	if err := os.MkdirAll(deliverables, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(deliverables, "index.html"), "<html></html>")
+	writeFile(t, filepath.Join(deliverables, "snake.py"), "print('snake')\n")
+	tasks := []Task{
+		{ID: "1", Description: "Optimize the Snake game in snake.py by improving game mechanics"},
+		{ID: "2", Description: "verify: confirm HTML/CSS/JS deliverables exist and are valid", DependsOn: []string{"1"}},
+	}
+	if got := resolveVerifyProfileForPlan("continue", deliverables, nil, tasks); got != projectPython {
+		t.Fatalf("expected python profile from impl task, got %v", got)
+	}
+	desc := verificationTaskDescriptionForPlan(deliverables, "continue", nil, tasks)
+	if !strings.Contains(desc, "compileall") {
+		t.Fatalf("expected python verify description, got %q", desc)
+	}
+}
+
+func TestReconcileVerificationTask_ReplacesMismatchedHTMLVerify(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, filepath.Join(dir, "snake.py"), "x=1\n")
+	tasks := []Task{
+		{ID: "1", Description: "edit snake.py mechanics"},
+		{ID: "2", Description: "verify: confirm HTML/CSS/JS deliverables exist and are valid", DependsOn: []string{"1"}},
+	}
+	out := reconcileVerificationTask(tasks, "optimize snake", dir, nil)
+	if !strings.Contains(out[1].Description, "compileall") {
+		t.Fatalf("expected python verify after reconcile, got %q", out[1].Description)
+	}
+	if strings.Contains(strings.ToLower(out[1].Description), "html") {
+		t.Fatalf("stale HTML verify should be replaced: %q", out[1].Description)
+	}
+}

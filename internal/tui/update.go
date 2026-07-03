@@ -170,6 +170,12 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	}
 
+	if msg.Type == tea.KeyCtrlT {
+		RequestBackendSwitch(ToggleBackend(ActiveBackend()))
+		m.persistActiveSession()
+		return tea.Quit
+	}
+
 	if msg.Type == tea.KeyEnter && isQuitCommand(m.input.Text()) {
 		return m.quitSession()
 	}
@@ -360,7 +366,7 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 	if t == nil {
 		return
 	}
-	followScroll := m.turns.AtBottom()
+	followScroll := m.shouldAutoFollowTranscript()
 	defer func() {
 		if followScroll {
 			m.turns.ScrollToBottom()
@@ -546,19 +552,23 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 		t.StartStep(components.StepExec)
 		m.lastToolName = msg.Name
 		t.AddToolCallSubtask(msg.SubtaskID, msg.Name, toolArgsSummary(msg.Args))
+		m.followTranscriptIfNeeded()
 
 	case agent.ToolResultMsg:
 		toolName := t.PendingToolName()
 		if msg.Success {
 			summary := components.SummarizeToolResult(toolName, true, msg.Data, "")
 			t.CompleteToolCall("", true, summary)
-			if fc, ok := components.ParseChangeFromToolResult(toolName, msg.Data); ok {
-				t.RecordFileChange(fc)
+			switch toolName {
+			case "write_file", "edit_file", "delete_file":
+				if fc, ok := components.ParseChangeFromToolResult(toolName, msg.Data); ok {
+					t.RecordFileChange(fc)
+				}
 			}
 		} else {
-			summary := components.SummarizeToolResult(toolName, false, "", msg.Error)
-			t.CompleteToolCall("", false, summary)
+			t.CompleteToolCallFailed(toolName, msg.Error)
 		}
+		m.followTranscriptIfNeeded()
 
 	// ── Subtask (dispatcher) ──
 	case agent.SubtaskMsg:

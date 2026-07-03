@@ -136,17 +136,18 @@ func collapseSingleFilePlan(tasks []Task, instruction string, outputDir, verifyD
 	}
 	merged := Task{ID: "1", Description: desc}
 	out := []Task{merged}
+	sessDir := verifyDir
+	if sessDir == "" {
+		sessDir = outputDir
+	}
 	if v := findVerificationTask(tasks); v != nil {
 		vcopy := *v
 		vcopy.DependsOn = []string{"1"}
 		out = append(out, vcopy)
 	} else {
-		sessDir := verifyDir
-		if sessDir == "" {
-			sessDir = outputDir
-		}
 		out = ensureVerificationTask(out, instruction, sessDir, nil)
 	}
+	out = reconcileVerificationTask(out, instruction, sessDir, nil)
 	_ = rel // used in log at call site
 	return out
 }

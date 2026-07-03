@@ -39,6 +39,16 @@ func (m *model) buildChromeContent(w int, scrollH int, scrollHint string) string
 	b.WriteString("\n")
 	b.WriteString(m.input.View(working, m.turns.Count() > 0, w))
 	b.WriteString("\n")
+	b.WriteString(m.buildFooterContent(w, scrollH, scrollHint))
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// buildFooterContent renders status bar + log path + exit hints (no input row).
+func (m *model) buildFooterContent(w int, scrollH int, scrollHint string) string {
+	if m.inDialog() {
+		return ""
+	}
+	var b strings.Builder
 	b.WriteString(components.FooterBar(
 		w,
 		m.modelName(),
