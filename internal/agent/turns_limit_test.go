@@ -12,9 +12,12 @@ func TestFormatTurnCounter(t *testing.T) {
 }
 
 func TestScaleSubAgentLimitsUnlimited(t *testing.T) {
-	turns, _ := scaleSubAgentLimits(Task{ID: "1", Description: repeatString("x", 300)}, 0, defaultScaledTimeout())
+	turns, timeout := scaleSubAgentLimits(Task{ID: "1", Description: repeatString("x", 300)}, 0, 0)
 	if turns != 0 {
-		t.Fatalf("expected unlimited (0), got %d", turns)
+		t.Fatalf("expected unlimited turns (0), got %d", turns)
+	}
+	if timeout != 0 {
+		t.Fatalf("expected unlimited timeout (0), got %v", timeout)
 	}
 }
 

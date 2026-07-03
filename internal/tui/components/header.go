@@ -24,11 +24,29 @@ type HeaderInfo struct {
 
 // AgentHeader renders the top banner with width-aware wrapping.
 func AgentHeader(info HeaderInfo, width int) string {
-	lines := AgentHeaderLines(info, width)
+	lines := AgentHeaderPlain(info, width)
 	if len(lines) == 0 {
 		return ""
 	}
 	return strings.Join(lines, "\n") + "\n"
+}
+
+// AgentHeaderPlain returns unstyled header lines (visible in all terminals).
+func AgentHeaderPlain(info HeaderInfo, width int) []string {
+	if width < 20 {
+		width = 80
+	}
+	ver := version.Display(info.Version)
+	buildTime := strings.TrimSpace(info.BuildTime)
+	if buildTime == "" {
+		buildTime = "unknown"
+	}
+	var lines []string
+	lines = append(lines, WrapDisplayWidth("omnidev-agent", width)...)
+	lines = append(lines, WrapDisplayWidth(agentTagline, width)...)
+	lines = append(lines, WrapDisplayWidth("Version "+ver, width)...)
+	lines = append(lines, WrapDisplayWidth("Built "+buildTime, width)...)
+	return lines
 }
 
 // AgentHeaderLines returns styled header lines for layout height calculation.
@@ -52,7 +70,7 @@ func AgentHeaderLines(info HeaderInfo, width int) []string {
 
 // HeaderLineCount returns how many terminal rows the header occupies at width.
 func HeaderLineCount(info HeaderInfo, width int) int {
-	n := len(AgentHeaderLines(info, width))
+	n := len(AgentHeaderPlain(info, width))
 	if n == 0 {
 		return 1
 	}

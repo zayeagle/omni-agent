@@ -18,8 +18,6 @@ func (c *Config) ToolResultLimits() tools.ResultLimits {
 	if c.ListDirMaxEntries > 0 {
 		out.ListDirMaxEntries = c.ListDirMaxEntries
 	}
-	if c.ReadFileDefaultLimit > 0 {
-		out.ReadFileDefaultLimit = c.ReadFileDefaultLimit
-	}
+	out.ReadFileDefaultLimit = c.ReadFileDefaultLimit
 	return out
 }

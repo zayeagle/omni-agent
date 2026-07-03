@@ -13,8 +13,8 @@ import (
 	"github.com/zayeagle/omnidev-agent/internal/tools"
 )
 
-// TestStrictExitGateAlwaysContinues verifies exit gate never hard-stops the loop.
-func TestStrictExitGateAlwaysContinues(t *testing.T) {
+// TestStrictExitGateContinuesWhenBelowNudgeCap verifies exit gate nudges the loop while under the cap.
+func TestStrictExitGateContinuesWhenBelowNudgeCap(t *testing.T) {
 	mock := llm.NewMockProvider([]*llm.Response{
 		{Content: "done without enough exploration"},
 	})
@@ -25,12 +25,14 @@ func TestStrictExitGateAlwaysContinues(t *testing.T) {
 	sess := session.New()
 	sess.AddWithState("user", "implement feature", StateThinking.String(), 0)
 	sess.Add(session.Entry{
-		Role:               "assistant",
-		AssistantToolCalls: []session.ToolCallData{{Name: "write_file"}},
+		Role: "tool",
+		ToolCalls: []session.ToolCallEntry{{
+			Name: "write_file", Result: "ok", Allowed: true,
+		}},
 	})
 
 	a := newStrictTestAgent(mock, toolbox, sess)
-	nudges := 5
+	nudges := 0
 	msgCh := make(chan tea.Msg, 256)
 	go func() {
 		for range msgCh {
@@ -42,7 +44,33 @@ func TestStrictExitGateAlwaysContinues(t *testing.T) {
 		t.Fatal("expected exit gate failure with 1 write and 0 exploration")
 	}
 	if !cont {
-		t.Fatal("expected loop to continue after acceptance failure (no hard stop)")
+		t.Fatal("expected loop to continue after acceptance failure while under nudge cap")
+	}
+}
+
+func TestStrictExitGateStopsAtNudgeCap(t *testing.T) {
+	mock := llm.NewMockProvider([]*llm.Response{
+		{Content: "done without enough exploration"},
+	})
+
+	toolbox := tools.NewRegistry()
+	tools.RegisterAll(toolbox)
+
+	sess := session.New()
+	a := newStrictTestAgent(mock, toolbox, sess)
+	nudges := defaultMaxExitGateNudges
+	msgCh := make(chan tea.Msg, 256)
+	go func() {
+		for range msgCh {
+		}
+	}()
+
+	passed, cont := a.runExitGate(context.Background(), msgCh, "implement feature", nil, &nudges)
+	if passed {
+		t.Fatal("expected exit gate to stop nudging at cap")
+	}
+	if cont {
+		t.Fatal("expected loop to stop nudging after max exit gate attempts")
 	}
 }
 

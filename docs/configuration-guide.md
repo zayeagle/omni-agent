@@ -123,24 +123,25 @@ The sample `.omnidev-agent.json.sample` is committed; generated configs are giti
 | `temperature` | — | — | Sampling temperature (omitted in strict mode) |
 | `compat_mode` | `OMNIDEV_COMPAT_MODE` | `auto` | `auto` / `openai` / `strict` |
 | `timeout` | `OMNIDEV_TIMEOUT` | `0` | HTTP timeout (seconds); `0` = SDK default |
-| `max_turns` | `OMNIDEV_MAX_TURNS` | `20` | Max agent tool-loop turns |
+| `max_turns` | `OMNIDEV_MAX_TURNS` | `0` (unlimited) | Max agent tool-loop turns; `0` or `-1` = unlimited |
 | `log_level` | `OMNIDEV_LOG_LEVEL` | `info` | Log level |
 | `session_dir` | `OMNIDEV_SESSION_DIR` | `.ai_history/sessions/` | **Runtime** session snapshots |
 | `context_max_tokens` | `OMNIDEV_CONTEXT_MAX_TOKENS` | `120000` | Context window cap (token estimate) |
 | `context_summarize_threshold` | `OMNIDEV_CONTEXT_SUMMARIZE_THRESHOLD` | `0.95` | Compress early history when usage exceeds this fraction of cap (**95%** default) |
 | `max_parallel` | `OMNIDEV_MAX_PARALLEL` | `4` | Parallel sub-agent count |
-| `sub_agent_timeout` | `OMNIDEV_SUB_AGENT_TIMEOUT` | `120` | Sub-task timeout (seconds) |
-| `sub_agent_max_turns` | `OMNIDEV_SUB_AGENT_MAX_TURNS` | `10` | Max LLM↔tool turns per sub-agent |
+| `sub_agent_timeout` | `OMNIDEV_SUB_AGENT_TIMEOUT` | `0` (unlimited) | Sub-task timeout (seconds); `0` = no wall-clock limit |
+| `sub_agent_max_turns` | `OMNIDEV_SUB_AGENT_MAX_TURNS` | `0` (unlimited) | Max LLM↔tool turns per sub-agent; `0` or `-1` = unlimited |
+| `acceptance_max_turns` | `OMNIDEV_ACCEPTANCE_MAX_TURNS` | `0` (unlimited) | Max LLM↔tool turns per acceptance recovery cycle; `0` or `-1` = unlimited |
 | `sub_agent_max_retries` | `OMNIDEV_SUB_AGENT_MAX_RETRIES` | `0` | Re-run a failed sub-task up to N extra times |
 | `llm_max_retries` | `OMNIDEV_LLM_MAX_RETRIES` | `3` | LLM API retries after the first attempt (4 calls total) |
 | `llm_retry_backoff_sec` | `OMNIDEV_LLM_RETRY_BACKOFF_SEC` | `1,2,4` | Seconds to wait before each LLM retry (comma-separated) |
 | `max_consecutive_tool_denials` | `OMNIDEV_MAX_CONSECUTIVE_TOOL_DENIALS` | `3` | Abort after N turns with denied tools; `0` = never abort |
-| `tool_result_max_chars` | `OMNIDEV_TOOL_RESULT_MAX_CHARS` | `8000` | Inline char budget per tool result sent to the LLM |
+| `tool_result_max_chars` | `OMNIDEV_TOOL_RESULT_MAX_CHARS` | `65536` | Inline char budget per tool result sent to the LLM |
 | `tool_spool_dir` | `OMNIDEV_TOOL_SPOOL_DIR` | `.ai_history/tool_spool/` | Full tool payloads when output exceeds inline budget |
 | `search_code_max_lines` | `OMNIDEV_SEARCH_CODE_MAX_LINES` | `100` | Max match lines for `search_code` before PARTIAL |
 | `list_dir_max_entries` | `OMNIDEV_LIST_DIR_MAX_ENTRIES` | `200` | Max directory entries before PARTIAL |
-| `read_file_default_limit` | `OMNIDEV_READ_FILE_DEFAULT_LIMIT` | `300` | Default lines when `read_file` omits `limit` |
-| `context_tool_results_keep_full` | `OMNIDEV_CONTEXT_TOOL_RESULTS_KEEP_FULL` | `3` | Only the last N tool results stay full in LLM context; older ones become refs |
+| `read_file_default_limit` | `OMNIDEV_READ_FILE_DEFAULT_LIMIT` | `0` (full file) | Default lines when `read_file` omits `limit`; `0` = entire file |
+| `context_tool_results_keep_full` | `OMNIDEV_CONTEXT_TOOL_RESULTS_KEEP_FULL` | `16` | Only the last N tool results stay full in LLM context; older ones become refs (latest read_file per path is always kept full) |
 | `context_min_keep_entries` | `OMNIDEV_CONTEXT_MIN_KEEP_ENTRIES` | `10` | Recent entries kept verbatim during compaction |
 | `guard_analysis_max_chars` | `OMNIDEV_GUARD_ANALYSIS_MAX_CHARS` | `4000` | Cap `[PROJECT ANALYSIS]` stored in session |
 | `pipeline_use_llm_classifier` | `OMNIDEV_PIPELINE_USE_LLM_CLASSIFIER` | `false` | LLM intent classification (default: strict chat heuristics) |
@@ -160,8 +161,9 @@ These settings control how the agent recovers from transient failures and when i
 | Layer | Config | Default behavior |
 |-------|--------|------------------|
 | **LLM API** | `llm_max_retries`, `llm_retry_backoff_sec` | On network/5xx errors, retry up to 3 times with 1s / 2s / 4s backoff. 4xx errors are not retried. Set `llm_max_retries` to `0` for a single attempt. |
-| **Main agent loop** | `max_turns` | Up to 20 rounds of LLM ↔ tool execution per user turn. Tool failures are fed back to the model within this budget (not a separate retry counter). |
-| **Sub-agent** | `sub_agent_max_turns`, `sub_agent_timeout` | Each parallel sub-task gets up to 10 tool-loop turns and 120s wall time. |
+| **Main agent loop** | `max_turns` | Unlimited by default (`0`). Set a positive value to cap LLM ↔ tool rounds per user turn. Tool failures are fed back within this budget (not a separate retry counter). |
+| **Sub-agent** | `sub_agent_max_turns`, `sub_agent_timeout` | Each parallel sub-task uses `sub_agent_max_turns` (default `0` = unlimited); `sub_agent_timeout: 0` = unlimited wall-clock. |
+| **Acceptance recovery** | `acceptance_max_turns` | Per recovery cycle turn budget (default `0` = unlimited). Separate from `max_turns`. |
 | **Sub-task failure** | `sub_agent_max_retries` | When a sub-task exits with error, re-run it from scratch up to N additional times (`0` = no retry). |
 | **Permission denials** | `max_consecutive_tool_denials` | Abort after 3 consecutive turns where the user denied tool operations. Set to `0` to disable this guard. |
 
@@ -188,7 +190,7 @@ Large tool outputs are **never silently dropped**. When a result exceeds `tool_r
 | `shell_exec`, `git_*` | `read_file` on spool path |
 
 ```bash
-export OMNIDEV_TOOL_RESULT_MAX_CHARS=8000
+export OMNIDEV_TOOL_RESULT_MAX_CHARS=65536
 export OMNIDEV_TOOL_SPOOL_DIR=.ai_history/tool_spool/
 ```
 
@@ -235,6 +237,8 @@ export OMNIDEV_CONTEXT_SUMMARIZE_THRESHOLD=0.90
 
 ### Sample config
 
+Omit `tool_result_max_chars`, `read_file_default_limit`, and `context_tool_results_keep_full` unless you need to override code defaults (`65536`, `0` = full file, `16`).
+
 ```json
 {
   "provider":    "openai",
@@ -244,22 +248,20 @@ export OMNIDEV_CONTEXT_SUMMARIZE_THRESHOLD=0.90
   "max_tokens":  8192,
   "temperature": 0.7,
   "compat_mode": "auto",
-  "timeout":     120,
-  "max_turns":   20,
+  "timeout":     0,
+  "max_turns":   0,
   "log_level":   "info",
   "session_dir": ".ai_history/sessions/",
   "context_max_tokens": 120000,
   "context_summarize_threshold": 0.95,
   "max_parallel": 4,
-  "sub_agent_timeout": 120,
-  "sub_agent_max_turns": 10,
+  "sub_agent_timeout": 0,
+  "sub_agent_max_turns": 0,
+  "acceptance_max_turns": 0,
   "sub_agent_max_retries": 0,
-  "tool_result_max_chars": 8000,
   "tool_spool_dir": ".ai_history/tool_spool/",
   "search_code_max_lines": 100,
   "list_dir_max_entries": 200,
-  "read_file_default_limit": 300,
-  "context_tool_results_keep_full": 3,
   "guard_analysis_max_chars": 4000,
   "pipeline_plan_mode": 0,
   "skills_dirs": [".omnidev-agent/skills"],

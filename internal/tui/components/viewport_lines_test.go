@@ -44,8 +44,8 @@ func TestCompletionPanelToggleLines_StableAcrossExpandCollapse(t *testing.T) {
 
 	panel := CompletionPanelLayout(tn, 80)
 	flat := FlattenViewportLines(panel.Lines)
-	if !strings.Contains(strings.Join(flat, "\n"), "Completed sub-tasks") {
-		t.Fatalf("expected tasks section: %v", flat)
+	if strings.Contains(strings.Join(flat, "\n"), "Completed sub-tasks") {
+		t.Fatalf("completion panel must not repeat tasks: %v", flat)
 	}
 	if !strings.Contains(strings.Join(flat, "\n"), "[PASS] builds") {
 		t.Fatal("acceptance detail should always be visible")

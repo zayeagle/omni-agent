@@ -2,6 +2,7 @@ package tui
 
 import (
 	"context"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -57,6 +58,13 @@ type model struct {
 	version      string
 	buildTime    string
 	agentState   string // latest agent.State string for working label
+
+	// chromeBudget pins bottom-band rows during an agent run so footer growth
+	// (scroll hint, wrapped log path) cannot push the header off-screen mid-task.
+	chromeBudget int
+
+	lastToolName string    // last tool invoked (for post-shell repaint)
+	lastReflow   time.Time // debounce full repaints
 }
 
 // New creates the top-level TUI model.
@@ -104,7 +112,7 @@ func (m *model) headerInfo() components.HeaderInfo {
 
 // Init is called once when the program starts.
 func (m *model) Init() tea.Cmd {
-	return nil
+	return syncWindowSizeCmd()
 }
 
 // currentTurn returns the currently active turn, or nil.
@@ -143,19 +151,29 @@ func (m *model) workingLabel() string {
 	return "Working"
 }
 
-func (m *model) footerExtra() string {
-	extra := m.permissionModeLabel()
-	if p := m.agent.RunLogPath(); p != "" {
-		if extra != "" {
-			extra += " · "
-		}
-		extra += "log: " + p
+func (m *model) footerStatusExtra() string {
+	return m.permissionModeLabel()
+}
+
+func (m *model) footerLogPath() string {
+	return m.agent.RunLogPath()
+}
+
+func (m *model) hasRunningSubTasks() bool {
+	t := m.currentTurn()
+	if t == nil {
+		return false
 	}
-	return extra
+	for _, tk := range t.Tasks {
+		if tk.Status == components.StatusRunning {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *model) dialogOverlayHeight() int {
-	w := effectiveWidth(m.width)
+	w := m.layoutWidth()
 	var dialog string
 	switch {
 	case m.confirming:
@@ -175,24 +193,7 @@ func (m *model) dialogOverlayHeight() int {
 }
 
 func (m *model) contentViewportHeight() int {
-	h := m.height
-	if h < 10 {
-		h = 24
-	}
-	reserved := m.headerLineCount() + 2
-	if m.confirming || m.checkpointing || m.planConfirming {
-		reserved += m.dialogOverlayHeight()
-		if m.isWorking() {
-			reserved += renderedLineCount(components.WorkingIndicator(m.spinnerFrame, m.workingLabel(), effectiveWidth(m.width)))
-		}
-	} else {
-		reserved += m.chromeLineCount(m.isWorking())
-	}
-	msgHeight := h - reserved
-	if msgHeight < 3 {
-		msgHeight = 3
-	}
-	return msgHeight
+	return m.computeViewLayout().scrollH
 }
 
 // ── Internal message types ──

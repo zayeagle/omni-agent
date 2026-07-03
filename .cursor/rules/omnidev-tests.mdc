@@ -1,0 +1,23 @@
+---
+description: omnidev-agent 测试与验收要求
+globs: "**/*_test.go,tests/**"
+alwaysApply: false
+---
+
+# 测试规范
+
+规格：`docs/需求文档.md` §4.2
+
+## 必覆盖场景（相关改动时）
+
+1. Agent 主循环与多轮分支
+2. 工具调用与结果回传
+3. 高危操作确认与用户拒绝分支
+4. 配置分层合并
+5. Mock LLM 兼容路径
+
+## 实践
+
+- 优先 table-driven；临时目录用 `t.TempDir()`
+- 集成测试放 `tests/`；避免测试依赖本机 `python` 除非 skip
+- 提交前：`go test ./...` 全绿

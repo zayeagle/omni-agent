@@ -13,11 +13,13 @@ type StructuredPlan struct {
 
 // Step is one action in a StructuredPlan.
 type Step struct {
-	ID     string         `json:"id"`
-	Action string         `json:"action"` // "tool_call" | "reasoning" | "output"
-	Tool   string         `json:"tool,omitempty"`
-	Args   map[string]any `json:"args,omitempty"`
-	Text   string         `json:"text,omitempty"`
+	ID         string         `json:"id"`
+	Action     string         `json:"action"` // "tool_call" | "reasoning" | "output"
+	Tool       string         `json:"tool,omitempty"`
+	Args       map[string]any `json:"args,omitempty"`
+	Parameters map[string]any `json:"parameters,omitempty"`
+	Arguments  map[string]any `json:"arguments,omitempty"`
+	Text       string         `json:"text,omitempty"`
 }
 
 // ParseStructuredPlan extracts a StructuredPlan from LLM response text.
@@ -107,7 +109,7 @@ func ExtractToolCallsFromPlan(plan *StructuredPlan) []ToolCall {
 			calls = append(calls, ToolCall{
 				ID:        step.ID,
 				Name:      step.Tool,
-				Arguments: step.Args,
+				Arguments: mergeStepArgs(step),
 			})
 		}
 	}
@@ -126,4 +128,14 @@ func ExtractReasoningText(plan *StructuredPlan) string {
 		}
 	}
 	return strings.Join(parts, "\n")
+}
+
+func mergeStepArgs(step Step) map[string]interface{} {
+	out := make(map[string]interface{})
+	for _, src := range []map[string]any{step.Args, step.Parameters, step.Arguments} {
+		for k, v := range src {
+			out[k] = v
+		}
+	}
+	return out
 }

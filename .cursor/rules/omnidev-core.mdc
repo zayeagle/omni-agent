@@ -1,0 +1,34 @@
+---
+description: omnidev-agent 核心协作约束（存储目录、自研模块、权限、日志）
+alwaysApply: true
+---
+
+# omnidev-agent — 核心约束
+
+完整规范：`docs/ai-dev-conventions.md` · 功能规格：`docs/需求文档.md`
+
+## 存储目录（勿混淆）
+
+| 目录 | 用途 |
+|------|------|
+| `.ai_history/logs/` | **开发本项目**时外部助手（你）追加协作日志 |
+| `.ai_history/sessions/` | **程序运行时** TUI/headless 会话（仅 omnidev-agent 写入） |
+
+禁止交叉写入。
+
+## 每 turn 结束前（强制）
+
+追加 `.ai_history/logs/YYYYMMDD-session.{jsonl,md}`：用户输入、助手回复、工具调用、关键决策。
+
+## 开发红线
+
+- Agent Loop、工具系统、权限、会话管理 **必须自研** — 禁止 LangChain / LlamaIndex / AutoGen
+- LLM SDK、Bubbletea 可用
+- 权限：读/检索自动执行；**写/编辑/Shell/删除** 需 TUI 确认（`permissions.LevelDangerous`）
+- `timeout: 0` = LLM 无限等待（默认）；勿擅自改回 120s 硬编码
+
+## 工作方式
+
+- 最小 diff，匹配现有 `internal/` 风格
+- 未经用户要求不 `git commit` / `git push`
+- 完成前：`go test ./...` 须通过

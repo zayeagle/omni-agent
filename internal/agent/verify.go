@@ -91,16 +91,19 @@ func (a *Agent) runVerifyFixUntilPass(ctx context.Context, msgCh chan<- tea.Msg,
 	if projectDir == "" {
 		return true
 	}
+	a.waitPendingPersists()
 
 	for attempt := 1; attempt <= maxVerifyFixAttempts; attempt++ {
-		wr := VerifyProjectWorkspaceDetailed(ctx, projectDir)
+		wr := VerifyProjectWorkspaceDetailed(ctx, projectDir, latestUserInstruction(a.session), a.session)
 		summary, passed := wr.Summary, wr.OK
-		if summary != "" {
+		if summary != "" && !passed {
 			msgCh <- StreamChunkMsg{
 				Content: fmt.Sprintf("Verification (attempt %d/%d):\n%s", attempt, maxVerifyFixAttempts, summary),
 				Done:    true,
 			}
 			a.session.AddWithState("system", "[VERIFICATION attempt "+fmt.Sprint(attempt)+"]\n"+summary, StateExecuting.String(), 0)
+		} else if summary != "" {
+			a.logRun("verify", "attempt %d ok: %s", attempt, truncateForDigest(summary, 200))
 		}
 		if passed {
 			return true

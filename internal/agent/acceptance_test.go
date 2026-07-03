@@ -31,24 +31,30 @@ func TestValidateSubTaskResultRelaxedMode(t *testing.T) {
 }
 
 func TestHeuristicAcceptancePlan(t *testing.T) {
-	plan := heuristicAcceptancePlan("add snake game")
+	plan := heuristicAcceptancePlan("add snake game", "")
 	if len(plan.Criteria) < 3 {
 		t.Fatalf("expected criteria, got %d", len(plan.Criteria))
 	}
 }
 
 func TestAuditSubTaskResults(t *testing.T) {
-	if !auditSubTaskResults(nil) {
-		t.Fatal("empty results should pass (no recorded failures)")
+	if !auditSubTaskResults(nil, 0) {
+		t.Fatal("empty results with no plan should pass")
 	}
-	if !auditSubTaskResults([]TaskResult{}) {
-		t.Fatal("empty slice should pass")
+	if !auditSubTaskResults([]TaskResult{}, 0) {
+		t.Fatal("empty slice with no plan should pass")
 	}
-	if !auditSubTaskResults([]TaskResult{{TaskID: "1", Success: true}}) {
+	if auditSubTaskResults([]TaskResult{}, 4) {
+		t.Fatal("empty results with 4 planned tasks should fail")
+	}
+	if !auditSubTaskResults([]TaskResult{{TaskID: "1", Success: true}}, 1) {
 		t.Fatal("single success should pass")
 	}
-	if auditSubTaskResults([]TaskResult{{TaskID: "1", Success: false}}) {
+	if auditSubTaskResults([]TaskResult{{TaskID: "1", Success: false}}, 1) {
 		t.Fatal("failed sub-task should fail audit")
+	}
+	if auditSubTaskResults([]TaskResult{{TaskID: "1", Skipped: true}}, 1) {
+		t.Fatal("skipped sub-task should fail audit")
 	}
 }
 

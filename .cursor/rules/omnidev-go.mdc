@@ -1,0 +1,26 @@
+---
+description: omnidev-agent Go 代码规范（internal 包结构与 Agent 约定）
+globs: "**/*.go"
+alwaysApply: false
+---
+
+# Go 开发规范
+
+## 包职责
+
+- `internal/agent` — Loop、Dispatcher、Guard、Acceptance、Checkpoint；勿引入 TUI 依赖
+- `internal/tools` — 工具实现；`Level()` 对齐 `permissions` 包
+- `internal/llm` — Provider 抽象；`timeout<=0` 表示 HTTP 无超时
+- `internal/tui` — Bubbletea；通过 `tea.Msg` 与 agent 通信
+
+## 修改时注意
+
+- Checkpoint `Save` 失败须记录日志（`saveCheckpoint` / `logRun`），禁止静默忽略
+- `IsDestructive(toolName)` 按工具名，不依赖 Level 判断
+- SubAgent：`sub_agent_timeout: 0` 时不包 `context.WithTimeout`
+- 敏感文件走 `pathguard.IsSensitivePath`
+
+## 测试
+
+- 单元测试：同包 `*_test.go`；集成：`tests/`
+- 改权限/Guard/Dispatcher 时跑 `go test ./internal/agent/... ./tests/...`

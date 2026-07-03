@@ -15,11 +15,11 @@ type Config struct {
 	MaxTokens   int     `json:"max_tokens"`
 	Temperature float64 `json:"temperature"`
 	CompatMode  string  `json:"compat_mode"` // auto | openai | strict
-	Timeout     int     `json:"timeout"`
-	MaxTurns    int     `json:"max_turns"` // default 20; 0 or -1 = unlimited
+	Timeout     int     `json:"timeout"` // seconds; 0 = unlimited (default)
+	MaxTurns    int     `json:"max_turns"` // default 0 (unlimited); positive = cap; -1 = unlimited
 	// Acceptance recovery (separate budget from implement max_turns)
-	MaxAcceptanceRecoveryCycles int `json:"max_acceptance_recovery_cycles"` // default 10
-	AcceptanceMaxTurns            int `json:"acceptance_max_turns"`           // per recovery cycle, default 10
+	MaxAcceptanceRecoveryCycles int `json:"max_acceptance_recovery_cycles"` // default 5
+	AcceptanceMaxTurns            int `json:"acceptance_max_turns"`           // per recovery cycle; default 0 (unlimited)
 	LogLevel    string  `json:"log_level"`
 	SessionDir  string  `json:"session_dir"` // omnidev-agent runtime snapshots → .ai_history/sessions/
 	LogDir      string  `json:"log_dir"`     // deprecated alias for session_dir
@@ -28,9 +28,9 @@ type Config struct {
 	ContextSummarizeThreshold float64 `json:"context_summarize_threshold"` // 0.95 default
 	// Task dispatcher (parallel sub-agents)
 	MaxParallel           int   `json:"max_parallel"`             // default 4
-	SubAgentTimeout       int   `json:"sub_agent_timeout"`        // seconds, default 120
-	SubAgentMaxTurns      int   `json:"sub_agent_max_turns"`      // default 50; 0 or -1 = unlimited
-	SubAgentMaxRetries    int   `json:"sub_agent_max_retries"`    // re-run failed sub-tasks, default 0
+	SubAgentTimeout       int   `json:"sub_agent_timeout"`        // seconds; 0 = unlimited (default)
+	SubAgentMaxTurns      int   `json:"sub_agent_max_turns"`      // default 0 (unlimited); positive = cap; -1 = unlimited
+	SubAgentMaxRetries    int   `json:"sub_agent_max_retries"`    // re-run failed sub-tasks, default 1
 	// LLM request retry (transient API / network errors)
 	LLMMaxRetries              int   `json:"llm_max_retries"`                        // default 3 (4 attempts total) for non-network errors
 	LLMRetryBackoffSec           []int `json:"llm_retry_backoff_sec"`                  // default [1, 2, 4]
@@ -38,13 +38,13 @@ type Config struct {
 	// Agent loop safety
 	MaxConsecutiveToolDenials int `json:"max_consecutive_tool_denials"` // default 3; 0 = disable abort
 	// Tool output (PARTIAL + spool — full content never silently dropped)
-	ToolResultMaxChars  int    `json:"tool_result_max_chars"`  // default 8000 inline budget
+	ToolResultMaxChars  int    `json:"tool_result_max_chars"`  // default 65536 inline budget
 	ToolSpoolDir        string `json:"tool_spool_dir"`         // default .ai_history/tool_spool/
 	SearchCodeMaxLines  int    `json:"search_code_max_lines"`  // default 100
 	ListDirMaxEntries   int    `json:"list_dir_max_entries"`   // default 200
-	ReadFileDefaultLimit int   `json:"read_file_default_limit"` // default 300 lines when limit omitted
+	ReadFileDefaultLimit int   `json:"read_file_default_limit"` // 0 = read full file when limit omitted
 	// Context slimming (reduce tokens sent each LLM turn)
-	ContextToolResultsKeepFull int `json:"context_tool_results_keep_full"` // default 3
+	ContextToolResultsKeepFull int `json:"context_tool_results_keep_full"` // default 16
 	ContextMinKeepEntries      int `json:"context_min_keep_entries"`       // default 10
 	GuardAnalysisMaxChars      int `json:"guard_analysis_max_chars"`       // default 4000
 	// Pipeline LLM stages (false = heuristic / skip — saves tokens)
@@ -89,27 +89,27 @@ func Default() *Config {
 		BaseURL:  "https://api.openai.com/v1",
 		Model:    "gpt-4",
 		Timeout:  0,
-		MaxTurns: 20,
-		MaxAcceptanceRecoveryCycles: 10,
-		AcceptanceMaxTurns:          10,
+	MaxTurns: 0,
+	MaxAcceptanceRecoveryCycles: 5,
+	AcceptanceMaxTurns:          0,
 		LogLevel: "info",
 		SessionDir:                 ".ai_history/sessions/",
 		LogDir:                     ".ai_history/sessions/", // legacy alias
 		ContextMaxTokens:           120000,
 		ContextSummarizeThreshold:  0.95,
 		MaxParallel:               4,
-		SubAgentTimeout:           180,
-		SubAgentMaxTurns:          50,
-		SubAgentMaxRetries:        0,
+		SubAgentTimeout:           0,
+		SubAgentMaxTurns:          0,
+		SubAgentMaxRetries:        1,
 		LLMMaxRetries:             3,
 		LLMRetryBackoffSec:        []int{1, 2, 4},
 		MaxConsecutiveToolDenials: 3,
-		ToolResultMaxChars:        8000,
+		ToolResultMaxChars:        65536,
 		ToolSpoolDir:              ".ai_history/tool_spool/",
 		SearchCodeMaxLines:        100,
 		ListDirMaxEntries:         200,
-		ReadFileDefaultLimit:      300,
-		ContextToolResultsKeepFull: 8,
+		ReadFileDefaultLimit:      0,
+		ContextToolResultsKeepFull: 16,
 		ContextMinKeepEntries:      10,
 		GuardAnalysisMaxChars:      4000,
 		PipelineUseLLMAcceptance:   false,

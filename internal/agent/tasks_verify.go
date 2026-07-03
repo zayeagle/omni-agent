@@ -8,6 +8,8 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/zayeagle/omnidev-agent/internal/session"
 )
 
 const verificationTaskPrefix = "verify:"
@@ -24,7 +26,7 @@ func IsVerificationTask(t Task) bool {
 
 // ensureVerificationTask appends a final verify step depending on all leaf tasks.
 // When the user did not ask for unit tests, only go build is required (avoids unsolicited test authoring).
-func ensureVerificationTask(tasks []Task, instruction string) []Task {
+func ensureVerificationTask(tasks []Task, instruction, verifyDir string, sess *session.Session) []Task {
 	if len(tasks) == 0 {
 		return tasks
 	}
@@ -37,10 +39,7 @@ func ensureVerificationTask(tasks []Task, instruction string) []Task {
 	if len(leaves) == 0 {
 		leaves = []string{tasks[len(tasks)-1].ID}
 	}
-	desc := verificationTaskPrefix + " run go build ./...; fix compile and dependency issues until build passes"
-	if userExplicitlyWantsTests(instruction) {
-		desc = verificationTaskPrefix + " run go build ./... and go test ./...; fix compile, test, and dependency issues until all pass"
-	}
+	desc := verificationTaskDescription(verifyDir, instruction, sess)
 	return append(tasks, Task{
 		ID:          nextNumericTaskID(tasks),
 		Description: desc,
@@ -113,6 +112,11 @@ func (d *TaskDispatcher) runVerificationTask(ctx context.Context, task Task, msg
 	}
 	if projectDir == "" {
 		return TaskResult{TaskID: task.ID, Success: false, Error: "no project workspace for verification"}
+	}
+
+	if d.agent.exitGateVerified {
+		msgCh <- SubtaskMsg{TaskID: task.ID, Status: "done", Label: task.Description}
+		return TaskResult{TaskID: task.ID, Success: true, Content: "Verified at exit gate"}
 	}
 
 	ok := d.agent.runVerifyFixUntilPass(ctx, msgCh, projectDir)

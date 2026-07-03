@@ -11,19 +11,24 @@ var (
 	footerStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#9CA3AF"))
 )
 
-const (
-	footerExitHintInSession = "Ctrl+C interrupt session · quit/exit to leave · /copy · Ctrl+Y yolo"
-	footerExitHintIdle      = "Ctrl+C exit · quit or exit · /copy · Ctrl+Y yolo"
-)
-
 // FooterExitHint renders a persistent hint for leaving or interrupting the agent.
-func FooterExitHint(width int, inSession bool) string {
+func FooterExitHint(width int, inSession bool, wheelScroll bool) string {
 	if width < 20 {
 		width = 80
 	}
-	hint := footerExitHintIdle
+	scroll := "↑↓ scroll"
+	if wheelScroll {
+		scroll = "↑↓/wheel scroll"
+	}
+	selectHint := "drag to select"
+	if wheelScroll {
+		selectHint = "Shift+drag to select"
+	}
+	var hint string
 	if inSession {
-		hint = footerExitHintInSession
+		hint = "Ctrl+C interrupt · quit/exit leave · " + scroll + " · " + selectHint + " · Ctrl+Y yolo"
+	} else {
+		hint = "Ctrl+C exit · quit or exit · " + scroll + " · " + selectHint + " · Ctrl+Y yolo"
 	}
 	lines := WrapDisplayWidth(hint, width)
 	if len(lines) == 0 {
@@ -56,6 +61,27 @@ func FooterBar(width int, modelName string, contextPct float64, scrollHint, extr
 	out := make([]string, len(lines))
 	for i, line := range lines {
 		out[i] = footerStyle.Render(line)
+	}
+	return strings.Join(out, "\n")
+}
+
+// FooterLogPath renders the run log path on its own line below the status bar.
+func FooterLogPath(width int, logPath string) string {
+	if width < 20 {
+		width = 80
+	}
+	logPath = strings.TrimSpace(logPath)
+	if logPath == "" {
+		return ""
+	}
+	line := "log: " + logPath
+	lines := WrapDisplayWidth(line, width)
+	if len(lines) == 0 {
+		return ""
+	}
+	out := make([]string, len(lines))
+	for i, l := range lines {
+		out[i] = footerStyle.Render(l)
 	}
 	return strings.Join(out, "\n")
 }

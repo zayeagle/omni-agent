@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -121,10 +122,13 @@ func (a *Agent) RunLoop(ctx context.Context, instruction string, msgCh chan<- te
 	if a.dispatcher != nil {
 		outcome, err := a.dispatcher.Dispatch(ctx, instruction, msgCh)
 		if err != nil {
+			a.logRun("dispatch", "outcome=%s err=%v — falling back to standard loop", outcome, err)
 			msgCh <- StreamChunkMsg{
 				Content: fmt.Sprintf("Task planning failed (%v), falling back to sequential execution.", err),
 				Done:    true,
 			}
+		} else {
+			a.logRun("dispatch", "outcome=%s", outcome)
 		}
 		switch outcome {
 		case OutcomeSuccess:
@@ -252,6 +256,11 @@ func formatAcceptancePlanSystem(plan AcceptancePlan) string {
 // and as a fallback when decomposition fails.
 // includeTools=false for conversation-only turns (some gateways reject tool schemas).
 func (a *Agent) standardLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTools bool) error {
+	a.iterationLimitHit = false
+	a.resetWriteGuard()
+	a.exitGateVerified = false
+	a.lastAcceptanceStatuses = nil
+	a.lastVerifySummary = ""
 	if err := a.agentLoop(ctx, msgCh, includeTools); err != nil {
 		return err
 	}
@@ -268,13 +277,16 @@ func (a *Agent) standardLoop(ctx context.Context, msgCh chan<- tea.Msg, includeT
 }
 
 func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTools bool) error {
+	defer a.waitPendingPersists()
 	consecutiveRejects := 0
 	reviewNudges := 0
 	exitGateNudges := a.restoreAcceptanceFromCheckpoint()
 	instruction := latestUserInstruction(a.session)
 	exitedClean := false
+	a.resetLoopStats()
 
 	for turn := 0; a.turnsUnlimited() || turn < a.maxTurns; turn++ {
+		var turnLog turnActionLog
 		select {
 		case <-ctx.Done():
 			a.SaveInterruptCheckpoint(turn)
@@ -305,9 +317,14 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 		}, a.llmRetryConfig(msgCh))
 		if err != nil {
 			a.setState(StateError)
-			errContent := "LLM error: " + err.Error()
-			a.session.AddWithState("system", errContent, StateError.String(), 0)
-			msgCh <- ErrorMsg{Error: errContent}
+			a.logRun("llm", "turn %s failed after %s err=%v sub=%v", formatTurnCounter(turn+1, a.maxTurns), time.Since(turnStart).Round(time.Second), err, a.subAgent)
+			turnLog.addNote("llm_error")
+			a.recordTurnComplete(turn+1, turnStart, &turnLog)
+			if !a.subAgent {
+				errContent := formatLLMError(err)
+				a.session.AddWithState("system", errContent, StateError.String(), 0)
+				msgCh <- ErrorMsg{Error: errContent}
+			}
 			return err
 		}
 		msgCh <- StreamChunkMsg{Done: true}
@@ -324,8 +341,16 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			toolCalls = resp.ToolCalls
 			assistantContent = resp.Content
 		}
+		a.repairToolCalls(toolCalls, assistantContent)
+		normalizeLLMToolCalls(toolCalls)
+		if resp.FinishReason != "" {
+			a.logRun("llm", "turn %s finish_reason=%s", formatTurnCounter(turn+1, a.maxTurns), resp.FinishReason)
+		}
 		a.logRun("llm", "turn %s response duration=%s content_chars=%d tool_calls=%d",
 			formatTurnCounter(turn+1, a.maxTurns), time.Since(turnStart).Round(time.Millisecond), len(assistantContent), len(toolCalls))
+		if u := formatLLMUsage(resp.Usage); u != "" {
+			a.logRun("llm", "turn %s usage %s", formatTurnCounter(turn+1, a.maxTurns), u)
+		}
 
 		if len(toolCalls) > 0 {
 			ensureToolCallIDs(toolCalls, turn)
@@ -340,20 +365,34 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				reviewNudges++
 				a.session.AddWithState("system", reviewNudgeText, StateThinking.String(), 0)
 				msgCh <- StreamChunkMsg{Content: "Review incomplete — exploring more of the codebase…", Done: true}
+				turnLog.addNote("review_nudge")
+				a.recordTurnComplete(turn+1, turnStart, &turnLog)
 				continue
 			}
 			if includeTools && a.acceptanceStrict {
 				passed, cont := a.runExitGate(ctx, msgCh, instruction, nil, &exitGateNudges)
 				if cont {
+					turnLog.addNote("exit_gate_retry")
+					a.recordTurnComplete(turn+1, turnStart, &turnLog)
 					continue
 				}
 				if passed {
 					exitedClean = true
+					turnLog.addNote("exit_gate_passed")
+					a.recordTurnComplete(turn+1, turnStart, &turnLog)
 					break
 				}
-				continue
+				turnLog.addNote("exit_gate_failed")
+				a.recordTurnComplete(turn+1, turnStart, &turnLog)
+				break
 			}
 			exitedClean = true
+			if assistantContent != "" {
+				turnLog.addNote(fmt.Sprintf("text_reply(%d chars)", len(assistantContent)))
+			} else {
+				turnLog.addNote("text_reply(empty)")
+			}
+			a.recordTurnComplete(turn+1, turnStart, &turnLog)
 			break
 		}
 
@@ -367,6 +406,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 		}
 
 		allApproved := true
+		llmFinishReason := resp.FinishReason
 		for _, tc := range toolCalls {
 			msgCh <- ToolCallMsg{
 				Name:      tc.Name,
@@ -378,6 +418,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			tool, ok := a.toolbox.Get(tc.Name)
 			if !ok {
 				errMsg := "unknown tool: " + tc.Name
+				turnLog.addTool(tc.Name, "unknown tool", false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -395,8 +436,31 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				continue
 			}
 
+			if tc.Name == "shell_exec" {
+				if blockMsg := blockShellSourceRead(strings.TrimSpace(fmt.Sprint(tc.Arguments["cmd"]))); blockMsg != "" {
+					turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 72), false)
+					a.session.Add(session.Entry{
+						Timestamp: time.Now(),
+						Role:      "tool",
+						Content:   blockMsg,
+						State:     StateExecuting.String(),
+						ToolCalls: []session.ToolCallEntry{{
+							ID:        tc.ID,
+							Name:      tc.Name,
+							Arguments: tc.Arguments,
+							Allowed:   false,
+							Error:     blockMsg,
+						}},
+					})
+					msgCh <- ToolResultMsg{Success: false, Error: blockMsg}
+					allApproved = false
+					continue
+				}
+			}
+
 			// Greenfield: block writes outside deliverables workspace
 			if blockMsg, ok := a.validateWorkspacePath(tc.Name, tc.Arguments); !ok {
+				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -417,6 +481,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 
 			// Legacy: block standalone-app pollution at repo root / new packages
 			if blockMsg, ok := a.validateLegacyWrite(tc.Name, tc.Arguments); !ok {
+				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -435,8 +500,56 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				continue
 			}
 
+			if tc.Name == "write_file" {
+				if blockMsg := a.guardWriteFile(tc.Arguments); blockMsg != "" {
+					if llmFinishReason == "length" {
+						blockMsg += "\nHint: output hit max_tokens — write smaller files or use edit_file on existing files."
+					}
+					a.logRun("tool_guard", "blocked write_file %s", SummarizeToolArgsForLog(tc.Name, tc.Arguments))
+					turnLog.addTool(tc.Name, "guard:"+truncateForDigest(blockMsg, 80), false)
+					a.session.Add(session.Entry{
+						Timestamp: time.Now(),
+						Role:      "tool",
+						Content:   blockMsg,
+						State:     StateExecuting.String(),
+						ToolCalls: []session.ToolCallEntry{{
+							ID:        tc.ID,
+							Name:      tc.Name,
+							Arguments: tc.Arguments,
+							Allowed:   false,
+							Error:     blockMsg,
+						}},
+					})
+					msgCh <- ToolResultMsg{Success: false, Error: blockMsg}
+					allApproved = false
+					continue
+				}
+			}
+
 			if blockMsg, ok := a.validateTestFileWrite(tc.Name, tc.Arguments); !ok {
 				a.logRun("tool_guard", "blocked write_file _test.go %s", SummarizeToolArgsForLog(tc.Name, tc.Arguments))
+				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
+				a.session.Add(session.Entry{
+					Timestamp: time.Now(),
+					Role:      "tool",
+					Content:   blockMsg,
+					State:     StateExecuting.String(),
+					ToolCalls: []session.ToolCallEntry{{
+						ID:        tc.ID,
+						Name:      tc.Name,
+						Arguments: tc.Arguments,
+						Allowed:   false,
+						Error:     blockMsg,
+					}},
+				})
+				msgCh <- ToolResultMsg{Success: false, Error: blockMsg}
+				allApproved = false
+				continue
+			}
+
+			if blockMsg, ok := a.guardRedundantRead(tc.Name, tc.Arguments); !ok {
+				a.logRun("read_guard", "blocked %s %s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments))
+				turnLog.addTool(tc.Name, "blocked:"+truncateForDigest(blockMsg, 80), false)
 				a.session.Add(session.Entry{
 					Timestamp: time.Now(),
 					Role:      "tool",
@@ -471,6 +584,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				})
 				msgCh <- ToolResultMsg{Success: false, Error: blockMsg}
 				allApproved = false
+				turnLog.addTool(tc.Name, "awareness_required", false)
 				continue
 			}
 
@@ -492,10 +606,9 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				})
 				msgCh <- ToolResultMsg{Success: false, Error: blockMsg}
 				allApproved = false
+				turnLog.addTool(tc.Name, "headless_denied", false)
 				continue
 			}
-
-			// Permission check for dangerous operations
 			if tool.Level() == permissions.LevelDangerous && a.permChecker.Interactive() {
 				a.setState(StateWaitingApproval)
 				msgCh <- AgentStateMsg{State: StateWaitingApproval}
@@ -534,6 +647,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 						})
 						msgCh <- ToolResultMsg{Success: false, Error: rejection}
 						allApproved = false
+						turnLog.addTool(tc.Name, "user_denied", false)
 						continue
 					}
 				case <-ctx.Done():
@@ -544,10 +658,24 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				msgCh <- AgentStateMsg{State: StateExecuting}
 			}
 
-			// Execute the tool (dedupe identical read_file calls within the session)
+			if tc.Name == "shell_exec" {
+				a.waitPendingPersists()
+			}
+
+			// Execute the tool (dedupe via shared or local read cache; share search/list results across sub-agents)
 			var result *tools.Result
-			if tc.Name == "read_file" {
-				if cached, ok, prefix := a.readCache.Get(tc.Arguments); ok {
+			cache := a.effectiveReadCache()
+			if tc.Name == "write_file" || tc.Name == "edit_file" {
+				result = a.executeMemoryFirstMutation(tc)
+			}
+			if result == nil && a.sharedCtx != nil {
+				if cached, ok := a.sharedCtx.GetCachedToolResult(tc.Name, tc.Arguments); ok {
+					result = tools.OkResult(cachedReadPrefix + cached)
+					a.logRun("shared_ctx", "CACHED %s %s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments))
+				}
+			}
+			if result == nil && tc.Name == "read_file" {
+				if cached, ok, prefix := cache.Get(tc.Arguments); ok {
 					result = tools.OkResult(prefix + cached)
 					kind := "CACHED"
 					if strings.Contains(prefix, "THROTTLED") {
@@ -557,16 +685,21 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 				} else {
 					result = tool.Execute(ctx, tc.Arguments)
 					if result.Success {
-						a.readCache.Put(tc.Arguments, result.Data)
+						cache.Put(tc.Arguments, result.Data)
 					}
 				}
-			} else {
+			} else if result == nil {
 				result = tool.Execute(ctx, tc.Arguments)
 			}
-			if result.Success && (tc.Name == "write_file" || tc.Name == "edit_file" || tc.Name == "delete_file") {
-				if p := strings.TrimSpace(fmt.Sprint(tc.Arguments["path"])); p != "" {
-					a.readCache.InvalidatePath(p)
-					a.logRun("read_cache", "INVALIDATE path=%s via=%s", p, tc.Name)
+			if result != nil && result.Success && a.sharedCtx != nil {
+				a.sharedCtx.PutCachedToolResult(tc.Name, tc.Arguments, result.Data)
+			}
+			if result != nil && result.Success {
+				switch tc.Name {
+				case "delete_file":
+					if p := strings.TrimSpace(fmt.Sprint(tc.Arguments["path"])); p != "" {
+						a.invalidateReadPath(p, tc.Name)
+					}
 				}
 			}
 			if !result.Success && tc.Name == "edit_file" {
@@ -576,8 +709,15 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			}
 			if result.Success {
 				a.logRun("tool", "%s ok %s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments))
+				turnLog.addTool(tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments), true)
+				if tc.Name == "write_file" {
+					path := writeGuardStringArg(tc.Arguments, "path")
+					content := writeGuardStringArg(tc.Arguments, "content")
+					a.noteWriteFileResult(path, content, true)
+				}
 			} else {
 				a.logRun("tool", "%s FAIL %s err=%s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments), result.Error)
+				turnLog.addTool(tc.Name, truncateForDigest(result.Error, 120), false)
 			}
 
 			tcEntry := session.ToolCallEntry{
@@ -620,8 +760,12 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			a.session.AddWithState("system", errMsg, StateError.String(), 0)
 			msgCh <- ErrorMsg{Error: errMsg}
 			msgCh <- AgentStateMsg{State: StateError}
+			turnLog.addNote("denial_abort")
+			a.recordTurnComplete(turn+1, turnStart, &turnLog)
 			break
 		}
+
+		a.recordTurnComplete(turn+1, turnStart, &turnLog)
 	}
 
 	if !exitedClean && a.state != StateError && !a.turnsUnlimited() {
@@ -632,6 +776,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 }
 
 func (a *Agent) emitLoopExhaustedSummary(ctx context.Context, msgCh chan<- tea.Msg) {
+	a.iterationLimitHit = true
 	reason := a.loopExhaustedReason()
 	summary := a.BuildSessionSummary(ctx, SessionOutcomePartial, reason, nil, nil)
 	if summary == "" {
@@ -747,7 +892,7 @@ func (a *Agent) finishParentTask(ctx context.Context, msgCh chan<- tea.Msg, incl
 	projectDir := a.resolveVerifyDir()
 
 	verifyOK := true
-	if includeTools && projectDir != "" {
+	if includeTools && projectDir != "" && !a.exitGateVerified {
 		verifyOK = a.runVerifyFixUntilPass(ctx, msgCh, projectDir)
 	}
 
@@ -757,23 +902,63 @@ func (a *Agent) finishParentTask(ctx context.Context, msgCh chan<- tea.Msg, incl
 	}
 
 	instruction := latestUserInstruction(a.session)
-	statuses, accepted := a.driveUntilAccepted(ctx, msgCh, instruction, includeTools, nil)
-	if includeTools && a.acceptanceStrict && !accepted {
-		a.signalTaskFailed(ctx, msgCh, "could not complete task after autonomous recovery", statuses, nil)
+	if a.iterationLimitHit {
+		a.signalIterationLimitPartial(ctx, msgCh, instruction, nil)
 		return
 	}
 
+	var statuses []CriterionStatus
+	accepted := true
+	if includeTools && a.acceptanceStrict {
+		if a.exitGateVerified && len(a.lastAcceptanceStatuses) > 0 && allCriteriaMet(a.lastAcceptanceStatuses) {
+			statuses = append([]CriterionStatus(nil), a.lastAcceptanceStatuses...)
+		} else {
+			statuses, accepted = a.driveUntilAccepted(ctx, msgCh, instruction, includeTools, nil)
+		}
+		if !accepted {
+			a.signalTaskFailed(ctx, msgCh, "could not complete task after autonomous recovery", statuses, nil)
+			return
+		}
+	}
+
+	if planned, done, ok := a.plannedSubTaskProgress(); ok && done < planned {
+		a.logRun("complete", "blocked finishParentTask: sub-tasks %d/%d checkpoint done", done, planned)
+		a.signalTaskFailed(ctx, msgCh, fmt.Sprintf("sub-task plan incomplete (%d/%d finished)", done, planned), statuses, nil)
+		return
+	}
+
+	a.logRun("complete", "finishParentTask taskCount=%d exitGate=%v criteria=%d", taskCount, a.exitGateVerified, len(statuses))
 	a.signalTaskComplete(ctx, msgCh, includeTools, taskCount, projectDir, nil, statuses)
 }
 
 func (a *Agent) signalTaskComplete(ctx context.Context, msgCh chan<- tea.Msg, includeTools bool, taskCount int, projectDir string, results []TaskResult, criteria []CriterionStatus) {
+	if a.iterationLimitHit {
+		a.signalIterationLimitPartial(ctx, msgCh, latestUserInstruction(a.session), results)
+		return
+	}
 	if a.acceptanceStrict && len(criteria) > 0 && !allCriteriaMet(criteria) {
 		a.signalTaskFailed(ctx, msgCh, "acceptance criteria not fully met", criteria, results)
 		return
 	}
-	conclusion := a.BuildFinalConclusion(ctx, results, criteria)
+	outcome := SessionOutcomeSuccess
+	stopReason := ""
+	conclusion := a.BuildFinalConclusionFast(outcome, stopReason, results, criteria)
 	passedN, totalN := countCriteriaMet(criteria), len(criteria)
 	allPassed := len(criteria) == 0 || allCriteriaMet(criteria)
+	a.logRun("complete", "signalTaskComplete tasks=%d results=%d criteria=%d/%d passed=%v projectDir=%q",
+		taskCount, len(results), passedN, totalN, allPassed, projectDir)
+	for _, r := range results {
+		if r.Skipped {
+			a.logRun("complete", "blocked: sub-task %s skipped: %s", r.TaskID, r.Error)
+			a.signalTaskFailed(ctx, msgCh, r.Error, criteria, results)
+			return
+		}
+		if !r.Success {
+			a.logRun("complete", "blocked: sub-task %s failed: %s", r.TaskID, r.Error)
+			a.signalTaskFailed(ctx, msgCh, EnrichFailureReason(r.Error, results), criteria, results)
+			return
+		}
+	}
 	if projectDir != "" {
 		if len(criteria) > 0 && a.acceptanceStrict {
 			mech := a.pendingMech
@@ -793,6 +978,7 @@ func (a *Agent) signalTaskComplete(ctx context.Context, msgCh chan<- tea.Msg, in
 }
 
 func (a *Agent) signalTaskFailed(ctx context.Context, msgCh chan<- tea.Msg, reason string, criteria []CriterionStatus, results []TaskResult) {
+	reason = EnrichFailureReason(reason, results)
 	projectDir := a.resolveVerifyDir()
 	if len(criteria) > 0 {
 		report := formatAcceptanceReport(criteria, a.pendingMech)
@@ -801,12 +987,9 @@ func (a *Agent) signalTaskFailed(ctx context.Context, msgCh chan<- tea.Msg, reas
 	} else {
 		a.logRun("acceptance", "task failed: %s", reason)
 	}
-	conclusion := a.BuildSessionSummary(ctx, SessionOutcomeFailed, reason, results, criteria)
-	if conclusion == "" {
-		conclusion = reason
-		if len(criteria) > 0 {
-			conclusion += " — " + formatVerificationSummary(criteria)
-		}
+	conclusion := a.BuildFinalConclusionFast(SessionOutcomeFailed, reason, results, criteria)
+	if strings.TrimSpace(conclusion) == "" {
+		conclusion = formatFinalStatusBlock(SessionOutcomeFailed, reason)
 	}
 	resumable := a.acceptanceStrict && len(criteria) > 0 && !allCriteriaMet(criteria)
 	if resumable {
@@ -824,20 +1007,56 @@ func (a *Agent) signalTaskFailed(ctx context.Context, msgCh chan<- tea.Msg, reas
 		}
 	}
 	msgCh <- PartialCompleteMsg{
-		Summary:    conclusion,
-		ProjectDir: projectDir,
-		Criteria:   criteria,
-		Reason:     reason,
-		Resumable:  resumable,
+		Summary:          conclusion,
+		ProjectDir:       projectDir,
+		Criteria:         criteria,
+		Reason:           reason,
+		Resumable:        resumable,
 		AcceptanceDetail: detail,
 		AcceptancePassed: passedN == totalN && totalN > 0,
 		AcceptancePassedN: passedN,
 		AcceptanceTotalN:  totalN,
+		SubTaskResults:    results,
 	}
 	msgCh <- StreamChunkMsg{Content: conclusion, Done: true}
 	msgCh <- ErrorMsg{Error: reason}
 	a.setState(StateError)
 	msgCh <- AgentStateMsg{State: StateError}
+}
+
+func (a *Agent) signalIterationLimitPartial(ctx context.Context, msgCh chan<- tea.Msg, instruction string, results []TaskResult) {
+	reason := a.loopExhaustedReason()
+	projectDir := a.resolveVerifyDir()
+	statuses, _ := a.runFinalAcceptanceGate(ctx, msgCh, instruction, results)
+	for i := range statuses {
+		if statuses[i].Met {
+			statuses[i].Met = false
+			statuses[i].Evidence = "iteration limit reached before task could finish cleanly — " + strings.TrimSpace(statuses[i].Evidence)
+		}
+	}
+	conclusion := a.BuildFinalConclusionFast(SessionOutcomePartial, reason, results, statuses)
+	detail := ""
+	passedN, totalN := 0, len(statuses)
+	if len(statuses) > 0 {
+		detail = formatAcceptanceReport(statuses, a.pendingMech)
+	}
+	msgCh <- PartialCompleteMsg{
+		Summary:           conclusion,
+		ProjectDir:        projectDir,
+		Criteria:          statuses,
+		Reason:            reason,
+		Resumable:         true,
+		AcceptanceDetail:  detail,
+		AcceptancePassed:  false,
+		AcceptancePassedN: passedN,
+		AcceptanceTotalN:  totalN,
+		SubTaskResults:    results,
+	}
+	msgCh <- StreamChunkMsg{Content: conclusion, Done: true}
+	a.logRun("acceptance", "iteration limit — partial stop: %s", reason)
+	a.setState(StateDone)
+	msgCh <- AgentStateMsg{State: StateDone}
+	msgCh <- DoneMsg{}
 }
 
 func formatVerificationSummary(statuses []CriterionStatus) string {
@@ -865,4 +1084,20 @@ func conclusionWithCriteria(conclusion string, criteria []CriterionStatus) strin
 		return note
 	}
 	return conclusion + "\n\n" + note
+}
+
+func normalizeLLMToolCalls(calls []llm.ToolCall) {
+	for i := range calls {
+		calls[i].Arguments = tools.NormalizeToolArgs(calls[i].Name, calls[i].Arguments)
+	}
+}
+
+func formatLLMError(err error) string {
+	if err == nil {
+		return "LLM error: unknown"
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "context deadline exceeded") {
+		return "LLM request timed out — increase timeout or sub_agent_timeout in ~/.omnidev-agent/config.json (use 0 for unlimited)"
+	}
+	return "LLM error: " + err.Error()
 }

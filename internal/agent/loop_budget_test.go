@@ -4,11 +4,11 @@ import "testing"
 
 func TestEffectiveAcceptanceLimitsDefaults(t *testing.T) {
 	a := New(nil, nil, nil, nil)
-	if a.effectiveMaxAcceptanceCycles() != 10 {
-		t.Fatalf("cycles=%d want 10", a.effectiveMaxAcceptanceCycles())
+	if a.effectiveMaxAcceptanceCycles() != defaultMaxAcceptanceCycles {
+		t.Fatalf("cycles=%d want %d", a.effectiveMaxAcceptanceCycles(), defaultMaxAcceptanceCycles)
 	}
-	if a.effectiveAcceptanceMaxTurns() != 10 {
-		t.Fatalf("turns=%d want 10", a.effectiveAcceptanceMaxTurns())
+	if a.effectiveAcceptanceMaxTurns() != defaultAcceptanceMaxTurns {
+		t.Fatalf("turns=%d want %d", a.effectiveAcceptanceMaxTurns(), defaultAcceptanceMaxTurns)
 	}
 }
 

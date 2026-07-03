@@ -89,17 +89,17 @@ func TestConfigDefaults(t *testing.T) {
 	if cfg.Timeout != 0 {
 		t.Errorf("expected default timeout 0, got %d", cfg.Timeout)
 	}
-	if cfg.MaxTurns != 20 {
-		t.Errorf("expected default maxTurns 20, got %d", cfg.MaxTurns)
+	if cfg.MaxTurns != 0 {
+		t.Errorf("expected default maxTurns 0 (unlimited), got %d", cfg.MaxTurns)
 	}
 	if cfg.MaxParallel != 4 {
 		t.Errorf("expected default max_parallel 4, got %d", cfg.MaxParallel)
 	}
-	if cfg.SubAgentTimeout != 180 {
-		t.Errorf("expected default sub_agent_timeout 180, got %d", cfg.SubAgentTimeout)
+	if cfg.SubAgentTimeout != 0 {
+		t.Errorf("expected default sub_agent_timeout 0 (unlimited), got %d", cfg.SubAgentTimeout)
 	}
-	if cfg.SubAgentMaxTurns != 50 {
-		t.Errorf("expected default sub_agent_max_turns 50, got %d", cfg.SubAgentMaxTurns)
+	if cfg.SubAgentMaxTurns != 0 {
+		t.Errorf("expected default sub_agent_max_turns 0 (unlimited), got %d", cfg.SubAgentMaxTurns)
 	}
 	if cfg.LLMMaxRetries != 3 {
 		t.Errorf("expected default llm_max_retries 3, got %d", cfg.LLMMaxRetries)
@@ -107,8 +107,8 @@ func TestConfigDefaults(t *testing.T) {
 	if cfg.MaxConsecutiveToolDenials != 3 {
 		t.Errorf("expected default max_consecutive_tool_denials 3, got %d", cfg.MaxConsecutiveToolDenials)
 	}
-	if cfg.SubAgentMaxRetries != 0 {
-		t.Errorf("expected default sub_agent_max_retries 0, got %d", cfg.SubAgentMaxRetries)
+	if cfg.SubAgentMaxRetries != 1 {
+		t.Errorf("expected default sub_agent_max_retries 1, got %d", cfg.SubAgentMaxRetries)
 	}
 	if cfg.ContextSummarizeThreshold != 0.95 {
 		t.Errorf("expected default context_summarize_threshold 0.95, got %v", cfg.ContextSummarizeThreshold)

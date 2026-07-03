@@ -418,7 +418,7 @@ func (t *Turn) RecomputeTaskBlocked() {
 		}
 	}
 	for _, tk := range t.Tasks {
-		if tk.Status == StatusRunning || tk.Status == StatusSuccess || tk.Status == StatusFailed {
+		if tk.Status == StatusRunning || tk.Status == StatusSuccess || tk.Status == StatusFailed || tk.Status == StatusSkipped {
 			continue
 		}
 		blocked := false
@@ -534,11 +534,28 @@ func (t *Turn) AddStatusLine(line string) {
 	if line == "" {
 		return
 	}
+	if isNoisyVerifyStatusLine(line) {
+		return
+	}
 	if len(t.statusLines) > 0 && t.statusLines[len(t.statusLines)-1] == line {
 		return
 	}
 	t.statusLines = append(t.statusLines, line)
 	t.pendingContentGap = true
+}
+
+func isNoisyVerifyStatusLine(line string) bool {
+	lower := strings.ToLower(line)
+	if strings.HasPrefix(line, "[VERIFICATION") {
+		return true
+	}
+	if strings.Contains(lower, "build check passed") {
+		return true
+	}
+	if strings.Contains(lower, "deliverable check passed") {
+		return true
+	}
+	return false
 }
 
 func (t *Turn) beginContentGap(b *strings.Builder) {
@@ -577,11 +594,15 @@ func (t *Turn) SetCompletionReport(summary, projectDir, acceptanceDetail string,
 	t.acceptanceTotalN = totalN
 	t.completionFailed = failed
 	t.failureReason = strings.TrimSpace(failReason)
-	if t.acceptanceDetail != "" {
-		t.completionMsg = strings.TrimSpace(summary)
-	} else {
-		t.completionMsg = summary
+	msg := strings.TrimSpace(summary)
+	if msg == "" {
+		if failed {
+			msg = "任务未成功完成。请查看上方失败原因与验收报告。"
+		} else {
+			msg = "任务已完成。详见上方执行记录与验收结果。"
+		}
 	}
+	t.completionMsg = msg
 }
 
 func (t *Turn) AcceptanceDetailText() string { return t.acceptanceDetail }
@@ -590,8 +611,56 @@ func (t *Turn) HasAcceptanceChecklist() bool {
 	return len(t.acceptanceChecks) > 0 && !t.HasCompletion()
 }
 
+// FinalizeTasksOnComplete marks every non-failed planned sub-task as succeeded.
+func (t *Turn) FinalizeTasksOnComplete() {
+	if t == nil || len(t.Tasks) == 0 {
+		return
+	}
+	for _, tk := range t.Tasks {
+		if tk.Status == StatusFailed || tk.Status == StatusSkipped {
+			continue
+		}
+		if tk.Status != StatusSuccess {
+			tk.Status = StatusSuccess
+		}
+	}
+	t.RecomputeTaskBlocked()
+}
+
+// AllTasksSucceeded reports whether every planned sub-task reached success.
+func AllTasksSucceeded(tasks []*TaskEntry) bool {
+	if len(tasks) == 0 {
+		return true
+	}
+	for _, tk := range tasks {
+		if tk.Status != StatusSuccess {
+			return false
+		}
+	}
+	return true
+}
+
+// CountTasksDone returns succeeded vs total planned sub-tasks.
+func CountTasksDone(tasks []*TaskEntry) (done, total int) {
+	total = len(tasks)
+	for _, tk := range tasks {
+		if tk.Status == StatusSuccess {
+			done++
+		}
+	}
+	return done, total
+}
+
 func (t *Turn) HasCompletion() bool {
 	return strings.TrimSpace(t.projectDir) != "" || strings.TrimSpace(t.completionMsg) != ""
+}
+
+// ShouldShowCompletionPanel reports whether the pinned completion report should render.
+func (t *Turn) ShouldShowCompletionPanel() bool {
+	if t == nil || t.IsChatMode() {
+		return false
+	}
+	return t.HasCompletion() || len(t.Tasks) > 0 || t.FinalStatus == TurnDone || t.FinalStatus == TurnError
 }
 
 func (t *Turn) ReplyText() string       { return t.replyOutput.String() }
@@ -883,7 +952,8 @@ func (tl *TurnList) buildAllLines() []string {
 		if i > 0 {
 			allLines = append(allLines, "", "")
 		}
-		allLines = append(allLines, t.render(tl.width, false, false)...)
+		skipTasks := i == len(tl.turns)-1 && len(t.Tasks) > 0
+		allLines = append(allLines, t.render(tl.width, skipTasks, false)...)
 	}
 	return allLines
 }
@@ -901,13 +971,17 @@ func AcceptancePanelLines(t *Turn, width int) []string {
 	return t.renderAcceptanceChecklist(width)
 }
 
-// TaskPanelLines renders the sticky To-dos panel for a turn.
-func TaskPanelLines(t *Turn, width int, liveStatus string) []string {
-	if t == nil || len(t.Tasks) == 0 || t.HasCompletion() {
+// TaskPanelLines renders the To-dos checklist at the tail of the scroll viewport.
+func TaskPanelLines(t *Turn, width int, liveStatus string, spinnerFrame int) []string {
+	if t == nil || len(t.Tasks) == 0 {
 		return nil
 	}
-	collapse := t.FinalStatus == TurnDone && !t.IsActive()
-	return RenderTodoList(t.Tasks, width, collapse, liveStatus)
+	collapse := t.HasCompletion() && t.FinalStatus == TurnDone && AllTasksSucceeded(t.Tasks)
+	status := liveStatus
+	if t.HasCompletion() {
+		status = ""
+	}
+	return RenderTodoList(t.Tasks, width, collapse, status, spinnerFrame)
 }
 
 // CombinedLines returns prefix + full transcript + suffix as plain line slices.
@@ -926,15 +1000,15 @@ func (tl *TurnList) ViewScroll(viewportHeight int, prefix, suffix []string) (str
 		return "", 0
 	}
 	total := len(allLines)
-	if total <= viewportHeight {
-		return strings.Join(allLines, "\n"), 0
+	start := 0
+	if total > viewportHeight {
+		start = tl.viewStart(total, viewportHeight)
 	}
-
-	start := tl.viewStart(total, viewportHeight)
-	if !tl.pinnedToBottom {
-		tl.firstVisible = start
+	end := start + viewportHeight
+	if end > total {
+		end = total
 	}
-	return strings.Join(allLines[start:start+viewportHeight], "\n"), start
+	return strings.Join(allLines[start:end], "\n"), start
 }
 
 func (tl *TurnList) AddTurn(id int, input string) *Turn {
@@ -952,7 +1026,7 @@ func (tl *TurnList) LastTurn() *Turn {
 }
 
 func (tl *TurnList) SetWidth(w int) {
-	if w < 40 {
+	if w < 20 {
 		w = 80
 	}
 	tl.width = w
@@ -997,7 +1071,7 @@ var (
 const thinkPreviewLines = 2 // collapsed shows first N lines + expand hint
 
 func (t *Turn) render(width int, skipTasks bool, skipAcceptance bool) []string {
-	if width < 40 {
+	if width < 20 {
 		width = 80
 	}
 	cw := width - 2
@@ -1027,7 +1101,7 @@ func (t *Turn) render(width int, skipTasks bool, skipAcceptance bool) []string {
 
 	if !skipTasks && len(t.Tasks) > 0 && !t.HasCompletion() {
 		collapse := t.FinalStatus == TurnDone
-		lines = append(lines, RenderTodoList(t.Tasks, width, collapse, "")...)
+		lines = append(lines, RenderTodoList(t.Tasks, width, collapse, "", 0)...)
 	}
 
 	if t.llmOutput.Len() > 0 && !t.chatMode && !t.HasCompletion() {
@@ -1172,7 +1246,7 @@ func (t *Turn) renderAcceptanceChecklist(cw int) []string {
 	var lines []string
 	lines = append(lines, turnStepRunStyle.Render("  Acceptance criteria:"))
 	for _, ac := range t.acceptanceChecks {
-		icon, style := todoStatusIcon(ac.Status)
+		icon, style := todoStatusIcon(ac.Status, t.spinnerFrame)
 		if ac.Status == StatusSkipped {
 			style = turnPendingStyle
 		}

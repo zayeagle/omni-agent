@@ -23,6 +23,7 @@ const (
 type Checkpoint struct {
 	Phase           CheckpointPhase   `json:"phase"`
 	Tasks           []Task            `json:"tasks"`
+	PlanTasks       []Task            `json:"plan_tasks,omitempty"` // last concrete plan (survives vague replans)
 	Results         []TaskResult      `json:"results"` // accumulated so far
 	Instruction     string            `json:"instruction"`
 	AcceptancePlan  AcceptancePlan    `json:"acceptance_plan,omitempty"`
@@ -130,4 +131,28 @@ func (cp *Checkpoint) CompletedTaskIDs() map[string]bool {
 		set[r.TaskID] = true
 	}
 	return set
+}
+
+// saveCheckpoint persists checkpoint state; logs failures instead of ignoring them.
+func (a *Agent) saveCheckpoint(cp *Checkpoint) {
+	if a == nil || a.cpStore == nil || cp == nil {
+		return
+	}
+	preservePlanTasks(cp)
+	if err := a.cpStore.Save(cp); err != nil {
+		a.logRun("checkpoint", "save failed: %v", err)
+	}
+	a.rememberCheckpoint(cp)
+}
+
+// plannedSubTaskProgress reports checkpoint sub-task totals when a multi-task plan exists.
+func (a *Agent) plannedSubTaskProgress() (planned, completed int, ok bool) {
+	if a == nil || a.cpStore == nil {
+		return 0, 0, false
+	}
+	cp, err := a.cpStore.Load()
+	if err != nil || cp == nil || len(cp.Tasks) == 0 {
+		return 0, 0, false
+	}
+	return len(cp.Tasks), len(cp.CompletedTaskIDs()), true
 }

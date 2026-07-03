@@ -333,9 +333,10 @@ func (g *ProjectAwarenessGuard) findEntryFile() string {
 	return ""
 }
 
-// IsDestructive reports whether a tool at the given level modifies the filesystem.
-func IsDestructive(toolName string, level permissions.Level) bool {
-	return level == permissions.LevelDangerous && destructiveTools[toolName]
+// IsDestructive reports whether a tool modifies the filesystem (Guard intercept target).
+// Aligns with destructiveTools; permission level is LevelDangerous for write/edit/delete.
+func IsDestructive(toolName string, _ permissions.Level) bool {
+	return destructiveTools[toolName]
 }
 
 // buildFileTree recursively walks the project directory and builds a tree representation.

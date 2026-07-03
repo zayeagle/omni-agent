@@ -32,30 +32,11 @@ func resolveLogDir() (string, error) {
 	return executableDir()
 }
 
-// NewInExecutableDir creates omnidev-agent-YYYYMMDD-HHMMSS.log in the default log directory.
-// Logs live under %LOCALAPPDATA%/omnidev-agent/logs on Windows (writable, survives binary updates).
-// Set OMNIDEV_LOG_DIR to override. Falls back to the executable directory when needed.
+// NewInExecutableDir opens the process-wide run log (one file per OS process).
+// Set OMNIDEV_LOG_DIR to override the log directory.
+// Set OMNIDEV_RUN_LOG_FILE to pin an exact file path (mainly for tests).
 func NewInExecutableDir() (*Logger, error) {
-	dir, err := resolveLogDir()
-	if err != nil {
-		dir = "."
-	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fallback, fbErr := executableDir()
-		if fbErr != nil {
-			return nil, fmt.Errorf("log dir %q: %w", dir, err)
-		}
-		dir = fallback
-	}
-	name := fmt.Sprintf("omnidev-agent-%s.log", time.Now().Format("20060102-150405"))
-	path := filepath.Join(dir, name)
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
-	if err != nil {
-		return nil, fmt.Errorf("open log %q: %w", path, err)
-	}
-	l := &Logger{path: path, f: f}
-	l.Line("init", "run log started path=%s", path)
-	return l, nil
+	return OpenProcess()
 }
 
 func executableDir() (string, error) {
@@ -64,6 +45,15 @@ func executableDir() (string, error) {
 		return "", err
 	}
 	return filepath.Dir(exe), nil
+}
+
+// NewWritable creates a logger at path (primarily for tests).
+func NewWritable(path string) (*Logger, error) {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o644)
+	if err != nil {
+		return nil, fmt.Errorf("open log %q: %w", path, err)
+	}
+	return &Logger{path: path, f: f}, nil
 }
 
 // Path returns the log file path.

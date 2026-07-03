@@ -137,4 +137,5 @@ type PartialCompleteMsg struct {
 	AcceptancePassed   bool
 	AcceptancePassedN  int
 	AcceptanceTotalN   int
+	SubTaskResults     []TaskResult
 }

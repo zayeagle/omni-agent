@@ -18,3 +18,11 @@ func FormatTurnLimit(n int) string {
 	}
 	return strconv.Itoa(n)
 }
+
+// FormatTimeoutSec renders LLM HTTP timeout for /status and logs.
+func FormatTimeoutSec(sec int) string {
+	if sec <= 0 {
+		return "unlimited"
+	}
+	return strconv.Itoa(sec) + "s"
+}

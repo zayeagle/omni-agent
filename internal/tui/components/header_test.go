@@ -44,12 +44,15 @@ func TestFooterBar_Wraps(t *testing.T) {
 }
 
 func TestFooterExitHint(t *testing.T) {
-	idle := FooterExitHint(80, false)
-	if !strings.Contains(idle, "quit") || !strings.Contains(idle, "Ctrl+C exit") || !strings.Contains(idle, "/copy") {
+	idle := FooterExitHint(80, false, false)
+	if !strings.Contains(idle, "quit") || !strings.Contains(idle, "Ctrl+C exit") || !strings.Contains(idle, "drag to select") {
 		t.Fatalf("idle footer hint:\n%s", idle)
 	}
-	active := FooterExitHint(80, true)
-	if !strings.Contains(active, "interrupt") || !strings.Contains(active, "quit/exit") {
+	if !strings.Contains(idle, "drag to select") {
+		t.Fatal("expected drag-to-select hint when wheel scroll is off")
+	}
+	active := FooterExitHint(80, true, true)
+	if !strings.Contains(active, "interrupt") || !strings.Contains(active, "quit/exit") || !strings.Contains(active, "wheel") {
 		t.Fatalf("in-session footer hint:\n%s", active)
 	}
 }

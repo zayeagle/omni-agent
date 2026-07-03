@@ -71,7 +71,8 @@ type readFileTool struct{}
 
 func (t *readFileTool) Name() string { return "read_file" }
 func (t *readFileTool) Description() string {
-	return "Read a file. Prefer search_code first to get line numbers, then read with offset/limit around the match — not the whole file. Default limit is 300 lines when omitted."
+	return "Read a file. For code/HTML/JS fixes: read the full file once (omit offset/limit), then use edit_file. " +
+		"Only use offset/limit when you need a small follow-up slice after search_code."
 }
 func (t *readFileTool) Level() permissions.Level { return permissions.LevelSafe }
 func (t *readFileTool) Parameters() map[string]interface{} {
@@ -87,7 +88,7 @@ func (t *readFileTool) Parameters() map[string]interface{} {
 		},
 		"limit": map[string]interface{}{
 			"type":        "integer",
-			"description": "Max lines from offset. Use a narrow window (e.g. 100–200) after search_code; default 300 when omitted.",
+			"description": "Max lines from offset. Omit (or 0) to read from offset through end of file.",
 		},
 	}
 }
@@ -172,7 +173,7 @@ type searchCodeTool struct{}
 
 func (t *searchCodeTool) Name() string { return "search_code" }
 func (t *searchCodeTool) Description() string {
-	return "Search code for keywords or regex. Returns file:line: content — use line numbers as read_file offset. Run before read_file when locating functions or symbols."
+	return "Search code for keywords or regex in multi-file repos. Returns file:line: content. Skip when the workspace is a single source file — read_file the whole file instead. Otherwise use line numbers as read_file offset."
 }
 func (t *searchCodeTool) Level() permissions.Level { return permissions.LevelSafe }
 func (t *searchCodeTool) Parameters() map[string]interface{} {

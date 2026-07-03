@@ -6,6 +6,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"syscall"
 )
 
 func shellCommandContext(ctx context.Context, cmdLine string) *exec.Cmd {
@@ -13,5 +14,7 @@ func shellCommandContext(ctx context.Context, cmdLine string) *exec.Cmd {
 	if shell == "" {
 		shell = "/bin/sh"
 	}
-	return exec.CommandContext(ctx, shell, "-c", cmdLine)
+	cmd := exec.CommandContext(ctx, shell, "-c", cmdLine)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	return cmd
 }

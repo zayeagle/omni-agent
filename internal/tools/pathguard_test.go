@@ -1,6 +1,10 @@
 package tools
 
-import "testing"
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestIsSensitivePath_APIConfig(t *testing.T) {
 	if !IsSensitivePath(".omnidev-agent.json") {
@@ -8,6 +12,14 @@ func TestIsSensitivePath_APIConfig(t *testing.T) {
 	}
 	if !IsSensitivePath(`C:\Users\me\.omnidev-agent\config.json`) {
 		t.Fatal("expected global config sensitive")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("no home dir")
+	}
+	homeConfig := filepath.Join(home, ".omnidev-agent", "config.json")
+	if !IsSensitivePath(homeConfig) {
+		t.Fatalf("expected home config sensitive: %s", homeConfig)
 	}
 }
 

@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -34,6 +35,7 @@ type Task struct {
 type TaskResult struct {
 	TaskID  string `json:"task_id"`
 	Success bool   `json:"success"`
+	Skipped bool   `json:"skipped,omitempty"`
 	Content string `json:"content"`
 	Error   string `json:"error,omitempty"`
 }
@@ -41,7 +43,7 @@ type TaskResult struct {
 // SubtaskMsg carries a single subtask status update to the TUI.
 type SubtaskMsg struct {
 	TaskID string
-	Status string // "running", "done", "error"
+	Status string // "running", "done", "error", "skipped"
 	Label  string
 }
 
@@ -76,9 +78,9 @@ type DispatcherOptions struct {
 func DefaultDispatcherOptions() DispatcherOptions {
 	return DispatcherOptions{
 		MaxParallel:        4,
-		SubAgentTimeout:    180 * time.Second,
-		SubAgentMaxTurns:   50,
-		SubAgentMaxRetries: 0,
+		SubAgentTimeout:    0,
+		SubAgentMaxTurns:   0,
+		SubAgentMaxRetries: 1,
 	}
 }
 
@@ -86,9 +88,6 @@ func DefaultDispatcherOptions() DispatcherOptions {
 func NewTaskDispatcher(agent *Agent, opts DispatcherOptions) *TaskDispatcher {
 	if opts.MaxParallel < 1 {
 		opts.MaxParallel = DefaultDispatcherOptions().MaxParallel
-	}
-	if opts.SubAgentTimeout <= 0 {
-		opts.SubAgentTimeout = DefaultDispatcherOptions().SubAgentTimeout
 	}
 	if opts.SubAgentMaxTurns < 0 {
 		opts.SubAgentMaxTurns = 0 // unlimited
@@ -114,7 +113,7 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 	// Check for existing checkpoint (resume scenario)
 	cp, _ := d.checkpointLoad()
 	if cp != nil {
-		d.agent.mergeCheckpointTasks(cp)
+		d.agent.repairCheckpoint(cp, instruction)
 		if len(cp.Tasks) > 0 {
 			d.checkpointSave(cp)
 		}
@@ -185,7 +184,9 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 		}
 		return OutcomeNotHandled, err
 	}
+	tasks = refineTaskPlan(tasks, instruction, nil)
 	tasks = attachTaskContracts(tasks)
+	tasks = d.maybeCollapseSingleFilePlan(tasks, instruction)
 
 	cp = &Checkpoint{
 		Phase:          CheckpointDecomposed,
@@ -196,6 +197,7 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 	d.checkpointSave(cp)
 
 	msgCh <- TaskPlanMsg{Tasks: tasksToPlanItems(tasks)}
+	d.agent.logRun("dispatch", "fresh plan: %d tasks (impl=%d)", len(tasks), len(implementationTasks(tasks)))
 
 	if len(tasks) > 1 {
 		confirmed, err := d.waitForPlanConfirm(ctx, msgCh, len(tasks))
@@ -236,7 +238,13 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 		result := d.runVerificationTask(ctx, *verifyTask, msgCh)
 		projectDir := d.agent.resolveVerifyDir()
 		if result.Success {
-			statuses, accepted := d.agent.driveUntilAccepted(ctx, msgCh, instruction, true, []TaskResult{result})
+			var statuses []CriterionStatus
+			accepted := true
+			if d.agent.exitGateVerified && len(d.agent.lastAcceptanceStatuses) > 0 && allCriteriaMet(d.agent.lastAcceptanceStatuses) {
+				statuses = append([]CriterionStatus(nil), d.agent.lastAcceptanceStatuses...)
+			} else {
+				statuses, accepted = d.agent.driveUntilAccepted(ctx, msgCh, instruction, true, []TaskResult{result})
+			}
 			cp.CriteriaStatus = statuses
 			d.checkpointSave(cp)
 			if accepted {
@@ -295,7 +303,7 @@ Plan remaining or adjusted work only. Do NOT recreate finished sub-tasks. Use ne
 
 func (d *TaskDispatcher) planTasks(ctx context.Context, instruction, extraContext string) ([]Task, error) {
 	if d.agent.pipelineOpts.PlanMode == 2 {
-		return ensureVerificationTask([]Task{{ID: "1", Description: instruction}}, instruction), nil
+		return ensureVerificationTask([]Task{{ID: "1", Description: instruction}}, instruction, d.agent.resolveVerifyDir(), d.agent.session), nil
 	}
 
 	layoutHint := ""
@@ -306,6 +314,10 @@ func (d *TaskDispatcher) planTasks(ctx context.Context, instruction, extraContex
 		layoutHint = "\n- Project is minimal scope; prefer exactly ONE task for small programs (snake game, calculator, CLI). Only split when clearly separable."
 	}
 
+	if _, rel, ok := singleFileWorkspaceDir(d.agent.OutputDir(), d.agent.resolveVerifyDir()); ok {
+		layoutHint += fmt.Sprintf("\n- Single-file workspace (%s): MUST output exactly ONE implementation task — never split reading/editing the same file across sub-tasks", rel)
+	}
+
 	prompt := fmt.Sprintf(`You are a task planner. Analyze the request and decide how many sub-tasks are needed.
 
 Rules:
@@ -313,11 +325,12 @@ Rules:
 - Simple requests (single bug fix, one file, small feature) → exactly ONE task; put the full user request in description
 - Complex requests (multiple layers, frontend+backend, independent modules) → multiple tasks with depends_on where order matters
 - Write every task description in English
-- Each sub-task must be self-contained (no shared mutable state)
-- Tasks that can run in parallel must NOT list each other as dependencies
+- Sub-tasks SHARE in-process memory (file contents, search/list results) — do NOT split reading or exploring the same file across tasks
+- Tasks that can run in parallel must NOT list each other as dependencies — independent tasks run concurrently
 - Output ONLY valid JSON — an array of objects with id, description, and optional depends_on
 - Keep each description concise (one sentence)
-- Do NOT add a final verification task — one is appended automatically after planning%s%s
+- Do NOT add a final verification task — one is appended automatically after planning
+- NEVER output meta-tasks (forbidden: "continue unfinished tasks", "继续完成未完成的任务", "resume previous work"). Each description must state a concrete deliverable or code change (file, feature, bugfix)%s%s
 
 Request: %s
 
@@ -346,7 +359,8 @@ Multi-task example:
 	if len(tasks) == 0 {
 		tasks = []Task{{ID: "1", Description: instruction}}
 	}
-	return ensureVerificationTask(tasks, instruction), nil
+	tasks = refineTaskPlan(tasks, instruction, nil)
+	return ensureVerificationTask(tasks, instruction, d.agent.resolveVerifyDir(), d.agent.session), nil
 }
 
 // dispatchWithReplan runs the planner after interrupt follow-up, preserving completed work when appropriate.
@@ -365,7 +379,18 @@ func (d *TaskDispatcher) dispatchWithReplan(ctx context.Context, instruction str
 		}
 		return d.dispatchWithCheckpoint(ctx, instruction, cp, msgCh)
 	}
+	tasks = refineTaskPlan(tasks, instruction, cp)
+	if tasksContainVagueImplementation(tasks) {
+		if repaired := repairCheckpointTasks(cp, instruction); !tasksContainVagueImplementation(repaired) {
+			tasks = repaired
+			msgCh <- StreamChunkMsg{
+				Content: "Re-plan produced non-actionable tasks; resuming previous concrete plan.",
+				Done:    true,
+			}
+		}
+	}
 	tasks = attachTaskContracts(tasks)
+	tasks = d.maybeCollapseSingleFilePlan(tasks, instruction)
 
 	switch mode {
 	case FollowUpReplanFull:
@@ -423,6 +448,9 @@ func (d *TaskDispatcher) dispatchWithCheckpoint(ctx context.Context, instruction
 		d.agent.acceptancePlan = &cp.AcceptancePlan
 	}
 
+	d.agent.repairCheckpoint(cp, instruction)
+	d.checkpointSave(cp)
+
 	if cp.AcceptanceIncomplete && len(cp.CriteriaStatus) > 0 {
 		gap := formatAcceptanceGaps(cp.CriteriaStatus, true, "")
 		d.agent.session.AddWithState("system", "[ACCEPTANCE RESUME]\n"+exitGateNudgePrefix+"\n\n"+gap, StateVerifying.String(), 0)
@@ -450,6 +478,10 @@ func (d *TaskDispatcher) dispatchWithCheckpoint(ctx context.Context, instruction
 
 // executeTasksWithCheckpoint filters already-completed tasks and runs pending ones.
 func (d *TaskDispatcher) executeTasksWithCheckpoint(ctx context.Context, cp *Checkpoint, msgCh chan<- tea.Msg) error {
+	if len(implementationTasks(cp.Tasks)) > 1 {
+		d.beginSharedContext()
+		defer d.endSharedContext()
+	}
 	completed := cp.CompletedTaskIDs()
 
 	if len(completed) >= len(cp.Tasks) {
@@ -475,39 +507,70 @@ func (d *TaskDispatcher) executeTasksWithCheckpoint(ctx context.Context, cp *Che
 }
 
 // executeTasks runs tasks in numeric ID order, respecting the dependency DAG.
+// A failed dependency blocks dependents (they are marked skipped, not run).
 func (d *TaskDispatcher) executeTasks(ctx context.Context, allTasks []Task, completedIDs map[string]bool, msgCh chan<- tea.Msg) []TaskResult {
 	allTasks = sortTasksByID(allTasks)
 	results := make([]TaskResult, 0, len(allTasks))
 	var mu sync.Mutex
 	completed := make(map[string]bool)
+	failed := make(map[string]bool)
+	running := make(map[string]bool)
 	for id := range completedIDs {
 		completed[id] = true
 	}
-	running := make(map[string]bool)
 
 	var wg sync.WaitGroup
 	sem := make(chan struct{}, d.maxParallel)
 
 	var launchReady func()
 	launchReady = func() {
-		mu.Lock()
-		defer mu.Unlock()
-		for _, t := range allTasks {
-			if completed[t.ID] || running[t.ID] {
-				continue
-			}
-			allDepsDone := true
-			for _, depID := range t.DependsOn {
-				if !completed[depID] {
-					allDepsDone = false
-					break
+		for {
+			var toRun []Task
+			mu.Lock()
+			progress := false
+			for _, t := range allTasks {
+				if completed[t.ID] || running[t.ID] {
+					continue
 				}
-			}
-			if allDepsDone {
+				depFailed := ""
+				depsReady := true
+				for _, depID := range t.DependsOn {
+					if failed[depID] {
+						depFailed = depID
+						break
+					}
+					if !completed[depID] {
+						depsReady = false
+						break
+					}
+				}
+				if depFailed != "" {
+					completed[t.ID] = true
+					reason := fmt.Sprintf("skipped: task %s failed", depFailed)
+					res := TaskResult{TaskID: t.ID, Skipped: true, Error: reason}
+					results = append(results, res)
+					d.appendCheckpointResult(t.ID, res)
+					d.agent.logRun("subtask", "skipped id=%s reason=%s", t.ID, reason)
+					msgCh <- SubtaskMsg{TaskID: t.ID, Status: "skipped", Label: reason}
+					progress = true
+					continue
+				}
+				if !depsReady {
+					continue
+				}
 				running[t.ID] = true
-				task := t
+				toRun = append(toRun, t)
+				progress = true
+			}
+			mu.Unlock()
+
+			if len(toRun) > 1 {
+				d.agent.logRun("dispatch", "parallel launch: %d sub-tasks", len(toRun))
+			}
+			for _, task := range toRun {
+				task := task
 				wg.Add(1)
-				go func(task Task) {
+				go func() {
 					sem <- struct{}{}
 					defer func() { <-sem }()
 					defer wg.Done()
@@ -518,12 +581,23 @@ func (d *TaskDispatcher) executeTasks(ctx context.Context, allTasks []Task, comp
 					completed[task.ID] = true
 					running[task.ID] = false
 					results = append(results, result)
+					if !result.Success && !result.Skipped {
+						failed[task.ID] = true
+					}
 					d.appendCheckpointResult(task.ID, result)
 					mu.Unlock()
 
 					launchReady()
-				}(task)
+				}()
 			}
+
+			if !progress {
+				return
+			}
+			if len(toRun) == 0 {
+				continue
+			}
+			return
 		}
 	}
 
@@ -542,22 +616,34 @@ func scaleSubAgentLimits(task Task, baseTurns int, baseTimeout time.Duration) (i
 	timeout := baseTimeout
 	if len(task.DependsOn) > 0 || len(task.Description) > 120 {
 		turns += 5
-		timeout += 60 * time.Second
+		if timeout > 0 {
+			timeout += 60 * time.Second
+		}
 	}
 	if len(task.Description) > 240 {
 		turns += 5
-		timeout += 60 * time.Second
+		if timeout > 0 {
+			timeout += 60 * time.Second
+		}
 	}
 	return turns, scaleSubAgentTimeout(task, timeout)
 }
 
 func scaleSubAgentTimeout(task Task, timeout time.Duration) time.Duration {
-	maxTimeout := 5 * time.Minute
-	if timeout > maxTimeout {
-		return maxTimeout
-	}
-	_ = task
 	return timeout
+}
+
+func formatSubAgentTimeoutError(err error, budget time.Duration) string {
+	if budget <= 0 {
+		return err.Error()
+	}
+	if errors.Is(err, context.DeadlineExceeded) || strings.Contains(err.Error(), "context deadline exceeded") {
+		return fmt.Sprintf(
+			"sub-task timed out after %s — increase sub_agent_timeout in ~/.omnidev-agent/config.json (current budget %s)",
+			budget.Round(time.Second), budget.Round(time.Second),
+		)
+	}
+	return err.Error()
 }
 
 // runSubAgent creates a lightweight sub-agent that executes a single task.
@@ -567,6 +653,16 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 	}
 
 	msgCh <- SubtaskMsg{TaskID: task.ID, Status: "running", Label: task.Description}
+	d.agent.logRun("subtask", "start id=%s desc=%q", task.ID, truncateForDigest(task.Description, 80))
+
+	taskDesc := task.Description
+	if d.agent.sharedCtx != nil {
+		d.agent.sharedCtx.RecordTaskStart(task.ID, task.Description)
+		defer d.agent.sharedCtx.RecordTaskEnd(task.ID)
+		if brief := d.agent.sharedCtx.SubAgentTaskBrief(task.ID); brief != "" {
+			taskDesc += brief
+		}
+	}
 
 	maxAttempts := 1 + d.subAgentMaxRetries
 	var lastResult TaskResult
@@ -586,6 +682,11 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 		subGuard.state = GuardDone
 
 		scaledTurns, scaledTimeout := scaleSubAgentLimits(task, d.subAgentMaxTurns, d.subAgentTimeout)
+		if scaledTimeout > 0 {
+			d.agent.logRun("subtask", "budget id=%s timeout=%s turns=%d", task.ID, scaledTimeout.Round(time.Second), scaledTurns)
+		} else {
+			d.agent.logRun("subtask", "budget id=%s timeout=unlimited turns=%d", task.ID, scaledTurns)
+		}
 
 		subAgent := &Agent{
 			state:                 StateIdle,
@@ -601,6 +702,10 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 			maxConsecutiveDenials: d.agent.maxConsecutiveDenials,
 			acceptanceStrict:      d.agent.acceptanceStrict,
 			pipelineOpts:          d.agent.pipelineOpts,
+			contextSlim:           d.agent.contextSlim,
+			sharedCtx:             d.agent.sharedCtx,
+			runLog:                d.agent.sharedRunLog(),
+			readCache:             newSessionReadCache(),
 		}
 		if dir := d.agent.OutputDir(); dir != "" {
 			subAgent.SetOutputDir(dir)
@@ -608,15 +713,27 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 		subAgent.SetProjectLayout(d.agent.ProjectLayout())
 		subAgent.SetActiveSubtaskID(task.ID)
 
-		timeoutCtx, cancel := context.WithTimeout(ctx, scaledTimeout)
-		err := subAgent.RunLoop(timeoutCtx, task.Description, msgCh)
-		cancel()
+		runCtx := ctx
+		var cancel context.CancelFunc
+		if scaledTimeout > 0 {
+			runCtx, cancel = context.WithTimeout(ctx, scaledTimeout)
+		}
+
+		err := subAgent.RunLoop(runCtx, taskDesc, msgCh)
+		if cancel != nil {
+			cancel()
+		}
+
+		turns, toolOK, toolFail := subAgent.LoopStats()
+		limitHit := subAgent.iterationLimitHit
 
 		result := TaskResult{TaskID: task.ID}
 		if err != nil {
 			result.Success = false
-			result.Error = err.Error()
+			result.Error = formatSubAgentTimeoutError(err, scaledTimeout)
 			lastResult = result
+			d.agent.logRun("subtask", "fail id=%s attempt=%d turns=%d tools_ok=%d tools_fail=%d limit_hit=%v err=%s",
+				task.ID, attempt+1, turns, toolOK, toolFail, limitHit, truncateForDigest(result.Error, 160))
 			if attempt+1 < maxAttempts {
 				msgCh <- SubtaskMsg{TaskID: task.ID, Status: "error", Label: fmt.Sprintf("attempt %d failed: %s", attempt+1, err.Error())}
 				continue
@@ -648,6 +765,9 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 		}
 
 		result.Content = subAgent.session.LastAssistantContent()
+		if d.agent.sharedCtx != nil {
+			d.agent.sharedCtx.RecordTaskComplete(task.ID, result.Content, subAgent.session)
+		}
 		if ok, why := validateSubTaskResult(task, subAgent.session, subAgent.resolveVerifyDir(), d.agent.acceptanceStrict); !ok {
 			result.Success = false
 			result.Error = why
@@ -661,6 +781,8 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 		}
 
 		result.Success = true
+		d.agent.logRun("subtask", "done id=%s attempt=%d turns=%d tools_ok=%d tools_fail=%d limit_hit=%v",
+			task.ID, attempt+1, turns, toolOK, toolFail, limitHit)
 		msgCh <- SubtaskMsg{TaskID: task.ID, Status: "done", Label: task.Description}
 		return result
 	}
@@ -690,19 +812,23 @@ func (d *TaskDispatcher) mergeResults(ctx context.Context, instruction string, c
 	d.agent.session.AddWithState("system", sb.String(), StateDone.String(), 0)
 
 	projectDir := d.agent.resolveVerifyDir()
-	tasksOK := auditSubTaskResults(results)
+	tasksOK := auditSubTaskResults(results, len(cp.Tasks))
 	statuses, accepted := d.agent.driveUntilAccepted(ctx, msgCh, instruction, true, results)
 	cp.CriteriaStatus = statuses
 	d.checkpointSave(cp)
 
+	d.agent.logRun("merge", "tasks=%d results=%d tasksOK=%v accepted=%v criteria=%d/%d",
+		len(cp.Tasks), len(results), tasksOK, accepted, countCriteriaMet(statuses), len(statuses))
+
 	if tasksOK && accepted && allCriteriaMet(statuses) {
+		d.agent.logRun("complete", "signal via mergeResults tasks=%d projectDir=%s", len(results), projectDir)
 		d.agent.signalTaskComplete(ctx, msgCh, true, len(results), projectDir, results, statuses)
 		return OutcomeSuccess
 	}
 
 	reason := "could not complete task after autonomous recovery"
 	if !tasksOK {
-		reason = "one or more sub-tasks failed"
+		reason = EnrichFailureReason("one or more sub-tasks failed", results)
 	} else if !accepted || !allCriteriaMet(statuses) {
 		reason = "acceptance criteria not fully met"
 	}
@@ -842,7 +968,10 @@ func (d *TaskDispatcher) appendCheckpointResult(taskID string, result TaskResult
 
 func (d *TaskDispatcher) checkpointSave(cp *Checkpoint) {
 	if d.checkpointStore != nil {
-		d.checkpointStore.Save(cp)
+		preservePlanTasks(cp)
+		if err := d.checkpointStore.Save(cp); err != nil && d.agent != nil {
+			d.agent.logRun("checkpoint", "save failed: %v", err)
+		}
 	}
 	if d.agent != nil {
 		d.agent.rememberCheckpoint(cp)

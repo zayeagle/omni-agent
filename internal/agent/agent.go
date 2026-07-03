@@ -78,6 +78,8 @@ type Agent struct {
 	acceptancePlan       *AcceptancePlan
 	acceptanceStrict     bool
 	readCache            *sessionReadCache
+	filePersist          *filePersister // async disk writes for single-agent mode
+	sharedCtx            *SharedTaskContext // cross-sub-agent live state during dispatch
 	runLog               *runlog.Logger
 	pendingMech          mechanicalVerifyResult
 	loopPhase            LoopPhase
@@ -87,6 +89,16 @@ type Agent struct {
 	autoResumeNext       bool
 	followUpMode         FollowUpMode
 	checkpointSnap       *Checkpoint // latest task plan for interrupt/resume
+	iterationLimitHit    bool        // set when primary agentLoop exhausts maxTurns
+	loopTurnsCompleted   int
+	loopToolOK           int
+	loopToolFail         int
+	writeGuardPath       string
+	writeGuardLastFull   int
+	writeGuardTinyRepeats int
+	exitGateVerified      bool
+	lastAcceptanceStatuses []CriterionStatus
+	lastVerifySummary     string
 }
 
 func New(provider llm.Provider, permChecker *permissions.Checker, toolbox *tools.Registry, sess *session.Session) *Agent {
@@ -96,7 +108,7 @@ func New(provider llm.Provider, permChecker *permissions.Checker, toolbox *tools
 		permChecker:           permChecker,
 		toolbox:               toolbox,
 		session:               sess,
-		maxTurns:              20,
+		maxTurns:              0,
 		retryConfig:           stream.DefaultRetryConfig(),
 		maxConsecutiveDenials: 3,
 		pipelineOpts:          DefaultPipelineOptions(),
@@ -147,16 +159,138 @@ func (a *Agent) MCPManager() *mcp.Manager                  { return a.mcpManager
 func (a *Agent) SetRunLog(l *runlog.Logger) { a.runLog = l }
 
 func (a *Agent) RunLogPath() string {
-	if a.runLog == nil {
-		return ""
+	if l := a.sharedRunLog(); l != nil {
+		return l.Path()
 	}
-	return a.runLog.Path()
+	return ""
+}
+
+// sharedRunLog returns the agent-bound logger or the process-wide singleton.
+func (a *Agent) sharedRunLog() *runlog.Logger {
+	if a != nil && a.runLog != nil {
+		return a.runLog
+	}
+	return runlog.Current()
 }
 
 func (a *Agent) logRun(category, format string, args ...interface{}) {
-	if a.runLog != nil {
-		a.runLog.Line(category, format, args...)
+	l := a.sharedRunLog()
+	if l == nil {
+		return
 	}
+	if prefix := a.logRunScope(); prefix != "" {
+		l.Line(category, prefix+format, args...)
+		return
+	}
+	l.Line(category, format, args...)
+}
+
+func (a *Agent) logRunScope() string {
+	if a.subAgent && a.activeSubtaskID != "" {
+		return fmt.Sprintf("task=%s ", a.activeSubtaskID)
+	}
+	return ""
+}
+
+// effectiveReadCache returns the dispatch-wide cache for sub-agents, or the agent-local cache.
+func (a *Agent) effectiveReadCache() *sessionReadCache {
+	if a == nil {
+		return newSessionReadCache()
+	}
+	if a.sharedCtx != nil {
+		if c := a.sharedCtx.ReadCache(); c != nil {
+			return c
+		}
+	}
+	if a.readCache == nil {
+		a.readCache = newSessionReadCache()
+	}
+	return a.readCache
+}
+
+func (a *Agent) invalidateReadPath(path, via string) {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return
+	}
+	if a.sharedCtx != nil {
+		a.sharedCtx.InvalidatePath(p)
+	} else {
+		a.effectiveReadCache().InvalidatePath(p)
+	}
+	if via != "" {
+		a.logRun("read_cache", "INVALIDATE path=%s via=%s", p, via)
+	}
+}
+
+// refreshSharedFile updates shared memory after sync disk write (legacy path; write/edit use memory-first).
+func (a *Agent) refreshSharedFile(path string, content []byte, via string) {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		return
+	}
+	if a.sharedCtx != nil {
+		n, err := a.sharedCtx.RefreshFileAfterMutation(p, content)
+		if err != nil {
+			a.logRun("shared_ctx", "REFRESH FAIL path=%s via=%s err=%v", p, via, err)
+			a.sharedCtx.InvalidatePath(p)
+			return
+		}
+		a.logRun("shared_ctx", "REFRESH path=%s via=%s bytes=%d", p, via, n)
+		return
+	}
+	a.effectiveReadCache().InvalidatePath(p)
+	if via != "" {
+		a.logRun("read_cache", "INVALIDATE path=%s via=%s", p, via)
+	}
+}
+
+func (a *Agent) filePersister() *filePersister {
+	if a.filePersist == nil {
+		a.filePersist = newFilePersister()
+	}
+	return a.filePersist
+}
+
+func (a *Agent) pathLockForMutation(path string) *sync.Mutex {
+	if a.sharedCtx != nil {
+		return a.sharedCtx.PathLock(path)
+	}
+	return a.filePersister().pathLock(path)
+}
+
+func (a *Agent) setFileContentInMemory(path string, content []byte) int {
+	if a.sharedCtx != nil {
+		return a.sharedCtx.SetFileContent(path, content)
+	}
+	cache := a.effectiveReadCache()
+	if cache == nil {
+		return 0
+	}
+	args := map[string]interface{}{"path": path}
+	cache.Put(args, string(content))
+	return len(content)
+}
+
+func (a *Agent) queueFilePersist(path string, content []byte) {
+	onFail := func(err error) {
+		a.logRun("persist", "FAIL path=%s err=%v", path, err)
+		a.invalidateReadPath(path, "persist_fail")
+	}
+	if a.sharedCtx != nil {
+		a.sharedCtx.PersistFileAsync(path, content, onFail)
+		return
+	}
+	a.filePersister().persistAsync(path, content, onFail)
+}
+
+// waitPendingPersists blocks until async disk writes complete (before shell/verify).
+func (a *Agent) waitPendingPersists() {
+	if a.sharedCtx != nil {
+		a.sharedCtx.WaitPersist()
+		return
+	}
+	a.filePersister().wait()
 }
 
 func (a *Agent) flushTurnLog(startIdx int) {
@@ -193,126 +327,6 @@ func (a *Agent) setState(s State) {
 	a.mu.Unlock()
 }
 
-func (a *Agent) buildMessages() []llm.Message {
-	entries := a.session.EntriesCopy()
-	minKeep := a.contextSlim.MinKeepEntries
-	if minKeep <= 0 {
-		minKeep = defaultContextMinKeep
-	}
-	if a.ctxMgr != nil && len(entries) > minKeep && a.ctxMgr.ShouldSummarize(entries) {
-		compacted, err := a.ctxMgr.Compact(entries, minKeep)
-		if err == nil && len(compacted) > 0 && len(compacted) < len(entries) {
-			entries = compacted
-			a.session.ReplaceEntries(compacted)
-		}
-	}
-
-	sys := "You are a helpful coding assistant. You have access to tools. Use them when needed. Always respond in English."
-	sys += codeExplorationGuidance
-	sys += "\n\nVerification: When checking your work, use `go build ./...` first. " +
-		"Run `go test ./...` only when the user asked for tests or when fixing existing test failures. " +
-		"Never run long-lived processes (`go run`, dev servers, background servers) — they block the agent and are rejected. " +
-		"If build or tests fail, analyze errors, fix code, and install dependencies with shell_exec (go mod tidy, npm install, etc.; may require approval). " +
-		"A final verify step runs automatically until build (and tests when requested) pass."
-	if a.outputDir != "" {
-		sys += fmt.Sprintf("\n\nIMPORTANT: All generated code MUST be written under the directory: %s\nUse paths relative to that directory (e.g. main.go). NEVER create new project files in the repository root, internal/, cmd/, or tests/.", displayOutputDir(a.outputDir))
-		if a.projectLayout != "" {
-			sys += "\n\n" + compactLayoutGuidance(a.projectLayout)
-		}
-	}
-	if a.skillCatalog != nil && a.skillCatalog.Count() > 0 {
-		sys += fmt.Sprintf("\n\nSkills: %d SKILL.md loaded — call list_skills then load_skill before specialized workflows.", a.skillCatalog.Count())
-	}
-	if a.mcpManager != nil && a.mcpManager.ToolCount() > 0 {
-		sys += fmt.Sprintf("\n\nMCP: %d external tool(s) connected (names prefixed mcp_).", a.mcpManager.ToolCount())
-	}
-	if addendum := reviewSystemAddendum(latestUserInstruction(a.session)); addendum != "" {
-		sys += addendum
-	}
-	if addendum := exploredFilesAddendum(entries); addendum != "" {
-		sys += addendum
-	}
-	msgs := []llm.Message{
-		llm.NewMessage("system", sys),
-	}
-
-	keepFull := a.contextSlim.ToolResultsKeepFull
-	if keepFull <= 0 {
-		keepFull = defaultToolResultsKeepFull
-	}
-	toolRecency := toolEntryRecency(entries)
-
-	pendingToolCallIDs := 0
-	for i, e := range entries {
-		switch e.Role {
-		case "tool":
-			if pendingToolCallIDs == 0 {
-				content := e.Content
-				if content == "" && len(e.ToolCalls) > 0 {
-					content = e.ToolCalls[0].Result
-				}
-				msgs = append(msgs, llm.NewMessage("system", "[tool result] "+content))
-				continue
-			}
-			if len(e.ToolCalls) > 0 {
-				for _, tc := range e.ToolCalls {
-					tcID := tc.ID
-					if tcID == "" {
-						tcID = tc.Name
-					}
-					content := tc.Result
-					if tc.Error != "" {
-						content = tc.Error
-					}
-					if r, ok := toolRecency[i]; ok && r >= keepFull {
-						content = SlimToolResultForHistory(tc.Name, content)
-					}
-					msgs = append(msgs, llm.NewToolMessage(tcID, content))
-					if pendingToolCallIDs > 0 {
-						pendingToolCallIDs--
-					}
-				}
-			} else {
-				content := e.Content
-				if r, ok := toolRecency[i]; ok && r >= keepFull {
-					content = SlimToolResultForHistory("tool", content)
-				}
-				msgs = append(msgs, llm.NewToolMessage("tool", content))
-				if pendingToolCallIDs > 0 {
-					pendingToolCallIDs--
-				}
-			}
-		case "assistant":
-			if len(e.AssistantToolCalls) > 0 {
-				msg := llm.Message{Role: "assistant"}
-				if e.Content != "" {
-					msg.Content = e.Content
-				}
-				for _, tc := range e.AssistantToolCalls {
-					msg.ToolCalls = append(msg.ToolCalls, llm.ToolCall{
-						ID:        tc.ID,
-						Name:      tc.Name,
-						Arguments: SlimToolArguments(tc.Name, tc.Arguments),
-					})
-				}
-				msgs = append(msgs, msg)
-				pendingToolCallIDs = len(e.AssistantToolCalls)
-			} else {
-				msgs = append(msgs, llm.NewMessage(e.Role, e.Content))
-				pendingToolCallIDs = 0
-			}
-		default:
-			content := e.Content
-			if e.Role == "system" && strings.Contains(content, "[PROJECT ANALYSIS]") {
-				content = CompressGuardAnalysis(content, a.contextSlim.GuardAnalysisMax)
-			}
-			msgs = append(msgs, llm.NewMessage(e.Role, content))
-			pendingToolCallIDs = 0
-		}
-	}
-	return msgs
-}
-
 func (a *Agent) buildToolDefs() []llm.Tool {
 	defs := make([]llm.Tool, 0, a.toolbox.Count())
 	for _, t := range a.toolbox.List() {
@@ -325,6 +339,17 @@ func (a *Agent) buildToolDefs() []llm.Tool {
 	return defs
 }
 
+func cloneToolArgsMap(args map[string]interface{}) map[string]interface{} {
+	if args == nil {
+		return nil
+	}
+	out := make(map[string]interface{}, len(args))
+	for k, v := range args {
+		out[k] = v
+	}
+	return out
+}
+
 // addAssistantWithToolCalls stores an assistant message that requested tool calls.
 // The IDs are preserved so buildMessages can reconstruct the OpenAI conversation.
 func (a *Agent) addAssistantWithToolCalls(content string, toolCalls []llm.ToolCall) {
@@ -333,7 +358,7 @@ func (a *Agent) addAssistantWithToolCalls(content string, toolCalls []llm.ToolCa
 		calls = append(calls, session.ToolCallData{
 			ID:        tc.ID,
 			Name:      tc.Name,
-			Arguments: SlimToolArguments(tc.Name, tc.Arguments),
+			Arguments: cloneToolArgsMap(tc.Arguments),
 		})
 	}
 	a.session.Add(session.Entry{

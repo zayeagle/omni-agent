@@ -14,9 +14,8 @@ func TestSlimWriteArguments(t *testing.T) {
 		"content": strings.Repeat("x", 5000),
 	}
 	slim := SlimToolArguments("write_file", args)
-	c, ok := slim["content"].(string)
-	if !ok || !strings.Contains(c, "omitted") {
-		t.Fatalf("expected omitted content ref, got %v", slim["content"])
+	if _, ok := slim["content"]; ok {
+		t.Fatalf("content should be omitted from LLM view, got %v", slim["content"])
 	}
 	if slim["path"] != "main.go" {
 		t.Fatal("path should remain")
@@ -48,11 +47,11 @@ func TestBuildMessagesSlimsOldToolResults(t *testing.T) {
 	a.session.Add(session.Entry{
 		Role: "user", Content: "hi",
 	})
-	a.addAssistantWithToolCalls("", []llm.ToolCall{{ID: "c1", Name: "read_file", Arguments: map[string]interface{}{"path": "a.go"}}})
+	a.addAssistantWithToolCalls("", []llm.ToolCall{{ID: "c1", Name: "list_dir", Arguments: map[string]interface{}{"path": "."}}})
 	a.session.Add(session.Entry{
 		Role: "tool",
 		ToolCalls: []session.ToolCallEntry{{
-			ID: "c1", Name: "read_file", Result: strings.Repeat("old ", 2000), Allowed: true,
+			ID: "c1", Name: "list_dir", Result: strings.Repeat("old ", 2000), Allowed: true,
 		}},
 	})
 	a.addAssistantWithToolCalls("", []llm.ToolCall{{ID: "c2", Name: "read_file", Arguments: map[string]interface{}{"path": "b.go"}}})

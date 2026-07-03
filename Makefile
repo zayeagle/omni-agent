@@ -154,6 +154,8 @@ config-local:
 # ── Deploy ─────────────────────────────────────────────────────────────────
 deploy: rebuild install-binary config config-local
 	@echo ""
+	@$(INSTALL_BINARY) --version 2>/dev/null || true
+	@ls -lh $(INSTALL_BINARY)
 	@echo "══════════════════════════════════════════════════════════════"
 	@echo "  Deployment complete"
 	@echo "══════════════════════════════════════════════════════════════"

@@ -2,9 +2,8 @@ package tools
 
 import (
 	"context"
+	"fmt"
 	"os"
-	"path/filepath"
-	"strings"
 
 	"github.com/zayeagle/omnidev-agent/internal/permissions"
 )
@@ -14,7 +13,10 @@ import (
 type writeFileTool struct{}
 
 func (t *writeFileTool) Name() string        { return "write_file" }
-func (t *writeFileTool) Description() string { return "Create a new file or overwrite an existing file with the given content." }
+func (t *writeFileTool) Description() string {
+	return "Create or overwrite a file. REQUIRED JSON args: {\"path\":\"relative/file\",\"content\":\"full body\"}. " +
+		"Never call with empty {} — path and content MUST be inside the tool_call arguments, not in assistant text alone."
+}
 func (t *writeFileTool) Level() permissions.Level { return permissions.LevelDangerous }
 func (t *writeFileTool) Parameters() map[string]interface{} {
 	return map[string]interface{}{
@@ -31,29 +33,27 @@ func (t *writeFileTool) Parameters() map[string]interface{} {
 	}
 }
 func (t *writeFileTool) Execute(ctx context.Context, args map[string]interface{}) *Result {
-	path := getStringArg(args, "path", "")
-	if path == "" {
-		return ErrResult("path is required")
+	args = NormalizeToolArgs(t.Name(), args)
+	if msg := MissingArgsError(t.Name(), args, "path", "content"); msg != "" {
+		return ErrResult(msg)
 	}
-	content := getStringArg(args, "content", "")
-
-	var oldContent string
-	if data, err := os.ReadFile(path); err == nil {
-		oldContent = string(data)
+	path := stringArg(args, "path")
+	content := stringArg(args, "content")
+	if IsPlaceholderWriteContent(content) {
+		return ErrResult(fmt.Sprintf(
+			"content looks like an internal context placeholder — call read_file(%q) and write real file data",
+			path,
+		))
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
+	newBytes, msg, err := PrepareWrite(path, content)
+	if err != nil {
 		return ErrResult(err.Error())
 	}
-	if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+	if err := PersistFileBytes(path, newBytes); err != nil {
 		return ErrResult(err.Error())
 	}
-	added, removed := FileLineChange(oldContent, content)
-	verb := "wrote"
-	if oldContent != "" {
-		verb = "updated"
-	}
-	return OkResult(FormatChange(verb, path, added, removed))
+	return OkResult(msg)
 }
 
 // ── edit_file ──
@@ -62,7 +62,8 @@ type editFileTool struct{}
 
 func (t *editFileTool) Name() string        { return "edit_file" }
 func (t *editFileTool) Description() string {
-	return "Replace a snippet of text in a file. Finds old_snippet and replaces with new_snippet."
+	return "Apply a targeted text replacement in a file. REQUIRED: path, old_snippet (exact match from read_file), new_snippet. " +
+		"This is the primary way to fix HTML/JS/CSS — do not use shell sed/awk to edit."
 }
 func (t *editFileTool) Level() permissions.Level { return permissions.LevelDangerous }
 func (t *editFileTool) Parameters() map[string]interface{} {
@@ -85,26 +86,23 @@ func (t *editFileTool) Parameters() map[string]interface{} {
 	}
 }
 func (t *editFileTool) Execute(ctx context.Context, args map[string]interface{}) *Result {
-	path := getStringArg(args, "path", "")
-	oldSnippet := getStringArg(args, "old_snippet", "")
-	newSnippet := getStringArg(args, "new_snippet", "")
-	if path == "" {
-		return ErrResult("path is required")
+	args = NormalizeToolArgs(t.Name(), args)
+	if msg := MissingArgsError(t.Name(), args, "path", "old_snippet"); msg != "" {
+		return ErrResult(msg)
 	}
-	if oldSnippet == "" {
-		return ErrResult("old_snippet is required")
-	}
+	path := stringArg(args, "path")
+	oldSnippet := stringArg(args, "old_snippet")
+	newSnippet := stringArg(args, "new_snippet")
 
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return ErrResult(err.Error())
 	}
-	content := string(data)
-	if !strings.Contains(content, oldSnippet) {
-		return ErrResult("old_snippet not found in file")
+	newBytes, err := ApplyEdit(data, oldSnippet, newSnippet)
+	if err != nil {
+		return ErrResult(err.Error())
 	}
-	newContent := strings.Replace(content, oldSnippet, newSnippet, 1)
-	if err := os.WriteFile(path, []byte(newContent), 0644); err != nil {
+	if err := PersistFileBytes(path, newBytes); err != nil {
 		return ErrResult(err.Error())
 	}
 	added, removed := SnippetLineChange(oldSnippet, newSnippet)

@@ -35,7 +35,8 @@ func AdaptToolsForGateway(req *Request, tools []Tool, mode string) *Request {
 func injectStructuredToolInstructions(msgs []Message, tools []Tool) []Message {
 	var b strings.Builder
 	b.WriteString("\n\nTOOL USE: When you need tools, reply with ONLY one JSON object (no markdown fences):\n")
-	b.WriteString(`{"steps":[{"id":"1","action":"reasoning","text":"brief plan"},{"id":"2","action":"tool_call","tool":"TOOL_NAME","args":{}}]}` + "\n")
+	b.WriteString(`{"steps":[{"id":"1","action":"reasoning","text":"brief plan"},{"id":"2","action":"tool_call","tool":"write_file","args":{"path":"relative/path.go","content":"file body here"}}]}` + "\n")
+	b.WriteString("Every tool_call MUST include all required args in \"args\" (e.g. write_file needs path AND content — never empty args:{}).\n")
 	b.WriteString("\nAvailable tools:\n")
 	for _, t := range tools {
 		b.WriteString(fmt.Sprintf("- %s: %s", t.Name, t.Description))

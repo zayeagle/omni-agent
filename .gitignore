@@ -23,7 +23,8 @@ Thumbs.db
 vendor/
 
 # ── Deliverables binaries ──
-deliverables/demo_snakes/snake
+deliverables/snakes/snake
+deliverables/snake-game/snake-game
 
 # ── Agent pollution (never commit generated apps at repo root) ──
 /omnidev-agent

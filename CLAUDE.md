@@ -1,9 +1,22 @@
 # CLAUDE.md
 
-## 项目概述
-omnidev-agent — 从零实现最小可用 TUI 终端编码 Agent（Go 1.24.5 + Bubbletea）。
+> **Claude Code 入口** · 完整规范：[`docs/ai-dev-conventions.md`](docs/ai-dev-conventions.md) · 功能规格：[`docs/需求文档.md`](docs/需求文档.md)
 
-需求文档：`docs/需求文档.md`
+## 三端规范入口
+
+| 平台 | 配置文件 |
+|------|----------|
+| **Cursor** | [`.cursor/rules/`](.cursor/rules/)（`omnidev-core.mdc` 等） |
+| **Codex** | [`AGENTS.md`](AGENTS.md) + [`rules/omnidev-dev.codex.md`](rules/omnidev-dev.codex.md) |
+| **Claude Code** | 本文件 |
+
+索引说明：[`rules/README.md`](rules/README.md)
+
+---
+
+## 项目概述
+
+omnidev-agent — 从零实现最小可用 TUI 终端编码 Agent（Go 1.24.5 + Bubbletea）。
 
 ## 强制规则
 
@@ -20,7 +33,7 @@ omnidev-agent — 从零实现最小可用 TUI 终端编码 Agent（Go 1.24.5 + 
 
 ### 协作日志写入（仅外部开发助手）
 
-在**开发 omnidev-agent 本项目**时，Cursor / Codex 等外部助手每次 turn 结束前，必须将本轮完整对话**追加**写入 `.ai_history/logs/`：
+在**开发 omnidev-agent 本项目**时，外部助手每次 turn 结束前，必须将本轮完整对话**追加**写入 `.ai_history/logs/`：
 
 - JSONL：`.ai_history/logs/YYYYMMDD-session.jsonl`（每行一条 entry，`timestamp` / `role` / `content` / 可选 `tool_calls`）
 - Markdown：`.ai_history/logs/YYYYMMDD-session.md`（人类可读，在已有文件末尾追加）
@@ -28,13 +41,18 @@ omnidev-agent — 从零实现最小可用 TUI 终端编码 Agent（Go 1.24.5 + 
 - 此为需求文档 §3.4 / §4.1-b 对「AI 协作全量日志」的强制要求，不可跳过
 
 ### 开发约束
+
 - Agent Loop、工具系统、权限控制、会话管理四个核心模块必须自研，禁止依赖第三方 Agent 框架（LangChain、LlamaIndex、AutoGen 等）
 - LLM SDK 和 TUI 库允许使用第三方库
+- 完成前须 `go test ./...` 通过；未经用户明确要求不要 `git commit` / `git push`
 
-### 权限模型 (v1.1)
-- 自动执行：文件读取、文件写入、文件编辑、目录浏览、代码检索
-- 需弹窗确认：Shell 命令执行、系统级命令、删除文件/目录
+### 权限模型 (v1.3 / v1.5)
+
+- 自动执行：文件读取、目录浏览、代码检索、文件匹配
+- 需弹窗确认：文件写入、文件编辑、Shell 命令执行、系统级命令、删除文件/目录
 
 ### LLM 支持
+
 - OpenAI + DeepSeek + Anthropic（DeepSeek/OpenAI 网关走 Chat Completions；Anthropic 走 Messages API）
-- Config 结构需含 `Provider`、`BaseURL`、`APIKey`、`Model`、`MaxTokens`、`Temperature` 字段
+- Config 结构需含 `Provider`、`BaseURL`、`APIKey`、`Model`、`MaxTokens`、`Temperature`、`timeout` 字段
+- **`timeout: 0`（默认）= 无限等待** LLM HTTP 响应；`sub_agent_timeout: 0` = SubAgent 无墙钟上限

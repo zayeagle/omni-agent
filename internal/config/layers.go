@@ -92,11 +92,41 @@ func mergeFile(dst *Config, path string) {
 	if err != nil {
 		return // file not found or unreadable → skip silently
 	}
+	var raw map[string]json.RawMessage
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return
+	}
 	var src Config
 	if err := json.Unmarshal(data, &src); err != nil {
 		return
 	}
 	applyNonZero(dst, &src)
+	applyExplicitLimitFields(dst, &src, raw)
+}
+
+func applyExplicitLimitFields(dst, src *Config, raw map[string]json.RawMessage) {
+	applyExplicitTimeoutFields(dst, src, raw)
+	if _, ok := raw["max_turns"]; ok {
+		dst.MaxTurns = src.MaxTurns
+	}
+	if _, ok := raw["sub_agent_max_turns"]; ok {
+		dst.SubAgentMaxTurns = src.SubAgentMaxTurns
+	}
+	if _, ok := raw["acceptance_max_turns"]; ok {
+		dst.AcceptanceMaxTurns = src.AcceptanceMaxTurns
+	}
+	if _, ok := raw["read_file_default_limit"]; ok {
+		dst.ReadFileDefaultLimit = src.ReadFileDefaultLimit
+	}
+}
+
+func applyExplicitTimeoutFields(dst, src *Config, raw map[string]json.RawMessage) {
+	if _, ok := raw["timeout"]; ok {
+		dst.Timeout = src.Timeout
+	}
+	if _, ok := raw["sub_agent_timeout"]; ok {
+		dst.SubAgentTimeout = src.SubAgentTimeout
+	}
 }
 
 // mergeEnv reads env vars and applies them to dst.
@@ -114,7 +144,7 @@ func mergeEnv(dst *Config) {
 		dst.Model = v
 	}
 	if v := os.Getenv("OMNIDEV_TIMEOUT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			dst.Timeout = n
 		}
 	}
@@ -132,7 +162,7 @@ func mergeEnv(dst *Config) {
 		}
 	}
 	if v := os.Getenv("OMNIDEV_ACCEPTANCE_MAX_TURNS"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			dst.AcceptanceMaxTurns = n
 		}
 	}
@@ -165,7 +195,7 @@ func mergeEnv(dst *Config) {
 		}
 	}
 	if v := os.Getenv("OMNIDEV_SUB_AGENT_TIMEOUT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			dst.SubAgentTimeout = n
 		}
 	}
@@ -227,7 +257,7 @@ func mergeEnv(dst *Config) {
 		}
 	}
 	if v := os.Getenv("OMNIDEV_READ_FILE_DEFAULT_LIMIT"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			dst.ReadFileDefaultLimit = n
 		}
 	}

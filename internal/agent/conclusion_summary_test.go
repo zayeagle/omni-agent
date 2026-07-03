@@ -7,6 +7,17 @@ import (
 	"github.com/zayeagle/omnidev-agent/internal/session"
 )
 
+func TestBuildFinalConclusionFast_IncludesStatusLine(t *testing.T) {
+	a := New(nil, nil, nil, session.New())
+	s := a.BuildFinalConclusionFast(SessionOutcomePartial, "task iteration limit (20)", nil, nil)
+	if !strings.Contains(s, "【最终状态】") {
+		t.Fatalf("missing status line: %q", s)
+	}
+	if !strings.Contains(s, "部分完成") {
+		t.Fatalf("expected partial status: %q", s)
+	}
+}
+
 func TestFallbackSessionSummaryPartial(t *testing.T) {
 	a := New(nil, nil, nil, session.New())
 	s := a.BuildSessionSummary(nil, SessionOutcomePartial, "task iteration limit (20)", nil, nil)

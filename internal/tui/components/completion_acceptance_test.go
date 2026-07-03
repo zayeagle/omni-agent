@@ -7,9 +7,6 @@ import (
 
 func TestCompletionPanelLayout_ShowsFullAcceptance(t *testing.T) {
 	tn := NewTurn(1, "build snake")
-	tn.SetTasks([]*TaskEntry{
-		{ID: "1", Description: "implement snake", Status: StatusSuccess},
-	})
 	tn.SetCompletionAcceptance(
 		"Changes & optimizations:\n- implemented snake game\n\nNext steps:\n- add tests",
 		"/tmp/proj",
@@ -20,7 +17,6 @@ func TestCompletionPanelLayout_ShowsFullAcceptance(t *testing.T) {
 	body := strings.Join(panel.Lines, "\n")
 	for _, want := range []string{
 		"Task completed",
-		"Completed sub-tasks",
 		"Acceptance results",
 		"[PASS] builds",
 		"Summary",
@@ -30,6 +26,9 @@ func TestCompletionPanelLayout_ShowsFullAcceptance(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in:\n%s", want, body)
 		}
+	}
+	if strings.Contains(body, "Completed sub-tasks") {
+		t.Fatalf("should not list tasks in completion panel:\n%s", body)
 	}
 }
 

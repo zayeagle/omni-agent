@@ -8,25 +8,44 @@ import (
 type scrollExtras struct {
 	prefix []string
 	suffix []string
-	panel  components.CompletionPanel
 }
 
 func (m *model) scrollExtras() scrollExtras {
 	if m.confirming || m.checkpointing || m.planConfirming {
 		return scrollExtras{}
 	}
-	w := effectiveWidth(m.width)
+	w := m.layoutWidth()
 	var ex scrollExtras
+	t := m.currentTurn()
+	if t != nil {
+		if len(t.Tasks) > 0 {
+			ex.suffix = append(ex.suffix, components.TaskPanelLines(t, w, m.workingLabel(), m.spinnerFrame)...)
+		}
+		if lines := components.CompletionLogLines(t); len(lines) > 0 {
+			ex.suffix = append(ex.suffix, lines...)
+		}
+	}
 	if m.isWorking() {
 		ex.suffix = append(ex.suffix,
 			components.WorkingIndicator(m.spinnerFrame, m.workingLabel(), w),
 		)
 	}
-	ex.panel = components.CompletionPanelLayout(m.currentTurn(), w)
-	if len(ex.panel.Lines) > 0 {
-		ex.suffix = append(ex.suffix, ex.panel.Lines...)
-	}
 	return ex
+}
+
+func (m *model) completionPanel() components.CompletionPanel {
+	if m.confirming || m.checkpointing || m.planConfirming {
+		return components.CompletionPanel{}
+	}
+	t := m.currentTurn()
+	if t == nil || !t.ShouldShowCompletionPanel() {
+		return components.CompletionPanel{}
+	}
+	return components.CompletionPanelLayout(t, m.layoutWidth())
+}
+
+func (m *model) completionPanelLineCount() int {
+	return 0 // completion panel lives inside the scroll viewport
 }
 
 func (m *model) scrollViewportHeight() int {

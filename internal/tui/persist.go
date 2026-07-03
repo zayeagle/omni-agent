@@ -57,10 +57,14 @@ func restoreUI(turns *components.TurnList, ui *session.PersistedUI) int {
 		t.FinalStatus = components.TurnFinalStatus(pt.FinalStatus)
 		t.ErrorMsg = pt.ErrorMsg
 		if pt.Reply != "" {
-			t.RestoreReply(pt.Reply)
+			if clean := sanitizeTranscriptText(pt.Reply); clean != "" {
+				t.RestoreReply(clean)
+			}
 		}
 		if pt.LLMOutput != "" {
-			t.RestoreLLM(pt.LLMOutput)
+			if clean := sanitizeTranscriptText(pt.LLMOutput); clean != "" {
+				t.RestoreLLM(clean)
+			}
 		}
 		if pt.ProjectDir != "" || pt.CompletionMsg != "" {
 			t.SetCompletion(pt.CompletionMsg, pt.ProjectDir)
@@ -78,6 +82,37 @@ func restoreUI(turns *components.TurnList, ui *session.PersistedUI) int {
 		return ui.TurnCount
 	}
 	return maxID
+}
+
+func looksLikeStructuredLog(content string) bool {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return true
+	}
+	if strings.HasPrefix(content, "{") || strings.HasPrefix(content, "[{") {
+		return true
+	}
+	if strings.HasPrefix(content, "[") && strings.Contains(content, "]") {
+		return true
+	}
+	// Collaboration JSONL accidentally pasted or stored as a user turn.
+	if strings.Contains(content, `"timestamp"`) && strings.Contains(content, `"role"`) {
+		return true
+	}
+	return false
+}
+
+func sanitizeTranscriptText(s string) string {
+	s = strings.TrimSpace(s)
+	if s == "" || looksLikeStructuredLog(s) {
+		return ""
+	}
+	const maxRunes = 8000
+	r := []rune(s)
+	if len(r) > maxRunes {
+		s = string(r[:maxRunes]) + "…"
+	}
+	return s
 }
 
 func isAgentPromptInput(input string) bool {
@@ -130,7 +165,7 @@ func hydrateTurnsFromEntries(turns *components.TurnList, entries []session.Entry
 		switch e.Role {
 		case "user":
 			content := strings.TrimSpace(e.Content)
-			if content == "" || strings.HasPrefix(content, "[") {
+			if looksLikeStructuredLog(content) {
 				continue
 			}
 			flush()
@@ -138,8 +173,10 @@ func hydrateTurnsFromEntries(turns *components.TurnList, entries []session.Entry
 			current = turns.AddTurn(turnCount, content)
 			current.SetActive(false)
 		case "assistant":
-			if current != nil && strings.TrimSpace(e.Content) != "" {
-				current.RestoreReply(e.Content)
+			if current != nil {
+				if clean := sanitizeTranscriptText(e.Content); clean != "" {
+					current.RestoreReply(clean)
+				}
 			}
 		}
 	}

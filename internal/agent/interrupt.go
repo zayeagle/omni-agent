@@ -28,7 +28,7 @@ func (a *Agent) PrepareRunInstruction(newInstruction string) string {
 	merged := MergeFollowUpInstruction(cp.Instruction, newInstruction)
 	cp.Instruction = merged
 	cp.Interrupted = true
-	_ = a.cpStore.Save(cp)
+	a.saveCheckpoint(cp)
 
 	mode := ClassifyFollowUpIntent(newInstruction)
 	a.setFollowUpMode(mode)
@@ -103,6 +103,5 @@ func (a *Agent) SaveInterruptCheckpoint(turn int) {
 	if a.acceptancePlan != nil && len(a.acceptancePlan.Criteria) > 0 {
 		cp.AcceptancePlan = *a.acceptancePlan
 	}
-	_ = a.cpStore.Save(cp)
-	a.rememberCheckpoint(cp)
+	a.saveCheckpoint(cp)
 }

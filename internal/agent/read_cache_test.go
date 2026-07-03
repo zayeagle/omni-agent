@@ -35,15 +35,13 @@ func TestSessionReadCacheInvalidatePath(t *testing.T) {
 	}
 }
 
-func TestSessionReadCacheThrottleSamePath(t *testing.T) {
+func TestSessionReadCacheDifferentOffsetsMiss(t *testing.T) {
 	c := newSessionReadCache()
 	args1 := map[string]interface{}{"path": "game.go", "offset": float64(1), "limit": float64(50)}
-	args2 := map[string]interface{}{"path": "game.go", "offset": float64(1), "limit": float64(0)}
 	c.Put(args1, "chunk")
-	c.Put(args2, "full")
-	got, ok, prefix := c.Get(map[string]interface{}{"path": "game.go", "offset": float64(10)})
-	if !ok || got != "full" || prefix != throttledReadPrefix {
-		t.Fatalf("expected throttle, ok=%v got=%q prefix=%q", ok, got, prefix)
+	got, ok, _ := c.Get(map[string]interface{}{"path": "game.go", "offset": float64(10)})
+	if ok {
+		t.Fatalf("different offset should miss cache, got %q", got)
 	}
 }
 

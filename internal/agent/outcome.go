@@ -13,3 +13,16 @@ const (
 func (o DispatchOutcome) Handled() bool {
 	return o != OutcomeNotHandled
 }
+
+func (o DispatchOutcome) String() string {
+	switch o {
+	case OutcomeSuccess:
+		return "success"
+	case OutcomeFailed:
+		return "failed"
+	case OutcomeCancelled:
+		return "cancelled"
+	default:
+		return "not_handled"
+	}
+}

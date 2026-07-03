@@ -40,6 +40,39 @@ func (a *Agent) validateTestFileWrite(toolName string, args map[string]interface
 	), false
 }
 
+func blockShellSourceRead(cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return ""
+	}
+	lower := strings.ToLower(cmd)
+	if isAllowedShellCommand(lower) {
+		return ""
+	}
+	readMarkers := []string{"sed ", "sed\t", "grep ", "egrep ", "fgrep ", "head ", "tail ", "cat ", "awk ", "wc ", "less ", "more ", "nl "}
+	for _, m := range readMarkers {
+		if strings.Contains(lower, m) {
+			return "BLOCKED: use read_file to inspect source files, then edit_file to change them — shell_exec is for build/test/install commands only"
+		}
+	}
+	return ""
+}
+
+func isAllowedShellCommand(lower string) bool {
+	allowed := []string{
+		"go build", "go test", "go mod", "go vet", "go fmt", "go install",
+		"npm install", "npm test", "npm run", "npm ci",
+		"make ", "cargo build", "cargo test",
+		"python -m pytest", "pytest ",
+	}
+	for _, a := range allowed {
+		if strings.Contains(lower, a) {
+			return true
+		}
+	}
+	return false
+}
+
 func editFileFailureHint(args map[string]interface{}) string {
 	path := strings.TrimSpace(fmt.Sprint(args["path"]))
 	if path == "" {

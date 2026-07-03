@@ -146,8 +146,6 @@ func (m *model) handleBuiltinCommand(input string) {
 		m.showSkills()
 	case "yolo":
 		m.applyPermissionToggle()
-	case "copy":
-		m.copyScreen()
 	case "skill":
 		m.loadSkillCommand(args)
 	case "session":

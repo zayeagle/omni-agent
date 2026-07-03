@@ -55,3 +55,17 @@ func TestExtractConclusionFromSession(t *testing.T) {
 		t.Fatalf("unexpected extract: %q", got)
 	}
 }
+
+func TestExtractConclusionFromSession_OmitsVerificationLogs(t *testing.T) {
+	s := session.New()
+	s.AddWithState("assistant", "Snake game HTML is ready in index.html.", "", 0)
+	s.AddWithState("system", "[VERIFICATION]\nBuild check passed (go build ./...).", "", 0)
+	s.AddWithState("system", "[VERIFICATION attempt 1]\nBuild check passed (go build ./...).", "", 0)
+	got := extractConclusionFromSession(s, nil)
+	if strings.Contains(got, "[VERIFICATION") || strings.Contains(got, "go build") {
+		t.Fatalf("verification logs must not appear in user conclusion: %q", got)
+	}
+	if !strings.Contains(got, "Snake game HTML") {
+		t.Fatalf("expected assistant text: %q", got)
+	}
+}

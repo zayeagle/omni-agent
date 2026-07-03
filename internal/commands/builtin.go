@@ -22,7 +22,6 @@ func HelpText() string {
   [A]         — during a permission prompt: allow all remaining ops
   /checkpoint — show in-progress checkpoint
   /checkpoint rollback <task_id> — rollback and re-run from task
-  /copy       — copy full transcript to clipboard (also saves last-screen.txt)
   quit, exit — exit agent
   Ctrl+C      — interrupt session while working; exit when idle
 
@@ -65,7 +64,7 @@ func Parse(input string) (cmd, args string, ok bool) {
 	switch {
 	case lower == "help", lower == "status", lower == "model", lower == "yolo",
 		lower == "skills", lower == "checkpoint", lower == "clear",
-		lower == "sessions", lower == "archive", lower == "copy":
+		lower == "sessions", lower == "archive":
 		return lower, "", true
 	case strings.HasPrefix(lower, "skill"):
 		return "skill", argAfterPrefix(body, "skill"), true

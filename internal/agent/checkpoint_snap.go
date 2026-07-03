@@ -18,28 +18,50 @@ func (a *Agent) clearCheckpointSnap() {
 	a.mu.Unlock()
 }
 
-// mergeCheckpointTasks restores Tasks/Results from the in-memory snapshot when
-// the on-disk checkpoint lost them (e.g. acceptance-only persist).
+// mergeCheckpointTasks restores Tasks/Results from PlanTasks or the in-memory snapshot when
+// the on-disk checkpoint lost them or holds vague/meta sub-tasks.
 func (a *Agent) mergeCheckpointTasks(cp *Checkpoint) {
 	if cp == nil {
+		return
+	}
+	if len(cp.Tasks) > 0 && !tasksContainVagueImplementation(cp.Tasks) {
+		return
+	}
+	if len(cp.PlanTasks) > 0 && !tasksContainVagueImplementation(cp.PlanTasks) {
+		cp.Tasks = append([]Task(nil), cp.PlanTasks...)
 		return
 	}
 	a.mu.Lock()
 	snap := a.checkpointSnap
 	a.mu.Unlock()
-	if snap == nil || len(snap.Tasks) == 0 {
+	if snap == nil {
 		return
 	}
-	if len(cp.Tasks) > 0 {
+	if len(snap.PlanTasks) > 0 && !tasksContainVagueImplementation(snap.PlanTasks) {
+		cp.Tasks = append([]Task(nil), snap.PlanTasks...)
+	} else if len(snap.Tasks) > 0 && !tasksContainVagueImplementation(snap.Tasks) {
+		cp.Tasks = append([]Task(nil), snap.Tasks...)
+	} else {
 		return
 	}
-	cp.Tasks = append([]Task(nil), snap.Tasks...)
 	cp.Results = append([]TaskResult(nil), snap.Results...)
 	if cp.Phase == "" || cp.Phase == CheckpointDone {
 		cp.Phase = snap.Phase
 	}
 	if cp.Instruction == "" {
 		cp.Instruction = snap.Instruction
+	}
+}
+
+// repairCheckpoint merges snapshot/plan_tasks and replaces vague Tasks before resume.
+func (a *Agent) repairCheckpoint(cp *Checkpoint, instruction string) {
+	if cp == nil {
+		return
+	}
+	a.mergeCheckpointTasks(cp)
+	repaired := repairCheckpointTasks(cp, instruction)
+	if len(repaired) > 0 {
+		cp.Tasks = repaired
 	}
 }
 
@@ -51,6 +73,7 @@ func cloneCheckpointSnapshot(cp *Checkpoint) *Checkpoint {
 		Phase:       cp.Phase,
 		Instruction: cp.Instruction,
 		Tasks:       append([]Task(nil), cp.Tasks...),
+		PlanTasks:   append([]Task(nil), cp.PlanTasks...),
 		Results:     append([]TaskResult(nil), cp.Results...),
 	}
 }

@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"os"
-	"time"
+	"strings"
+
+	"github.com/zayeagle/omnidev-agent/internal/tools"
 )
 
 // OpenAIClient implements Provider using the OpenAI-compatible Chat Completions API.
@@ -29,7 +31,7 @@ func NewOpenAI(baseURL, apiKey, model string, opts Options) *OpenAIClient {
 		model:   model,
 		opts:    opts,
 		httpClient: &http.Client{
-			Timeout: time.Duration(opts.TimeoutSec) * time.Second,
+			Timeout: HTTPClientTimeout(opts.TimeoutSec),
 		},
 	}
 }
@@ -59,7 +61,7 @@ func (c *OpenAIClient) Stream(ctx context.Context, req *Request) (<-chan *Chunk,
 	}
 	c.setHeaders(httpReq)
 
-	httpResp, err := c.httpClient.Do(httpReq)
+	httpResp, err := httpClientForContext(ctx, c.opts.TimeoutSec).Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +138,7 @@ func (c *OpenAIClient) doRequest(ctx context.Context, body openAIRequest) (*open
 		fmt.Fprintf(os.Stderr, "llm → POST %s (%d bytes)\n%s\n", c.endpoint(), len(rawBody), rawBody)
 	}
 
-	httpResp, err := c.httpClient.Do(httpReq)
+	httpResp, err := httpClientForContext(ctx, c.opts.TimeoutSec).Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -324,6 +326,17 @@ type openAIFuncCall struct {
 
 type openAIResponse struct {
 	Choices []openAIChoice `json:"choices"`
+	Usage   openAIUsage    `json:"usage"`
+}
+
+type openAIUsage struct {
+	PromptTokens            int `json:"prompt_tokens"`
+	CompletionTokens        int `json:"completion_tokens"`
+	PromptCacheHitTokens    int `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens   int `json:"prompt_cache_miss_tokens"`
+	PromptTokensDetails     *struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
 }
 
 type openAIChoice struct {
@@ -396,21 +409,18 @@ func convertTools(tools []Tool) []openAITool {
 
 func convertResponse(resp *openAIResponse) *Response {
 	if len(resp.Choices) == 0 {
-		return &Response{}
+		return &Response{Usage: usageFromOpenAI(resp.Usage)}
 	}
 	msg := resp.Choices[0].Message
 	finish := resp.Choices[0].FinishReason
 
-	r := &Response{}
+	r := &Response{FinishReason: finish, Usage: usageFromOpenAI(resp.Usage)}
 	if msg.Content != nil {
 		r.Content = *msg.Content
 	}
 	if finish == "tool_calls" || len(msg.ToolCalls) > 0 {
 		for _, tc := range msg.ToolCalls {
-			var args map[string]interface{}
-			if err := json.Unmarshal([]byte(tc.Function.Arguments), &args); err != nil {
-				args = map[string]interface{}{}
-			}
+			args := parseToolCallArguments(tc.Function.Name, tc.Function.Arguments)
 			r.ToolCalls = append(r.ToolCalls, ToolCall{
 				ID:        tc.ID,
 				Name:      tc.Function.Name,
@@ -419,4 +429,43 @@ func convertResponse(resp *openAIResponse) *Response {
 		}
 	}
 	return r
+}
+
+func usageFromOpenAI(u openAIUsage) Usage {
+	cached := u.PromptCacheHitTokens
+	if cached == 0 && u.PromptTokensDetails != nil {
+		cached = u.PromptTokensDetails.CachedTokens
+	}
+	return Usage{
+		PromptTokens:       u.PromptTokens,
+		CompletionTokens:   u.CompletionTokens,
+		CachedPromptTokens: cached,
+	}
+}
+
+func parseToolCallArguments(toolName, raw string) map[string]interface{} {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return map[string]interface{}{}
+	}
+	var args map[string]interface{}
+	if err := json.Unmarshal([]byte(raw), &args); err == nil && len(args) > 0 {
+		return args
+	}
+	// Some gateways double-encode arguments as a JSON string.
+	var inner string
+	if err := json.Unmarshal([]byte(raw), &inner); err == nil {
+		inner = strings.TrimSpace(inner)
+		if inner != "" {
+			if err := json.Unmarshal([]byte(inner), &args); err == nil && len(args) > 0 {
+				return args
+			}
+		}
+	}
+	if toolName == "write_file" {
+		if salvaged := tools.SalvageWriteFileArgs(raw); len(salvaged) > 0 {
+			return salvaged
+		}
+	}
+	return map[string]interface{}{}
 }

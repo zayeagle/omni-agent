@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 
 	"github.com/zayeagle/omnidev-agent/internal/llm"
@@ -9,7 +10,7 @@ import (
 )
 
 const (
-	defaultToolResultsKeepFull = 8
+	defaultToolResultsKeepFull = 16
 	defaultContextMinKeep      = 10
 	defaultGuardAnalysisMax    = 4000
 )
@@ -48,7 +49,8 @@ func DefaultPipelineOptions() PipelineOptions {
 	}
 }
 
-// SlimToolArguments removes bulky payload fields from stored/sent tool call args.
+// SlimToolArguments removes bulky payload fields from tool args sent to the LLM.
+// Session storage keeps full arguments; only buildMessages applies this slimming.
 func SlimToolArguments(name string, args map[string]interface{}) map[string]interface{} {
 	if args == nil {
 		return nil
@@ -58,20 +60,33 @@ func SlimToolArguments(name string, args map[string]interface{}) map[string]inte
 		out[k] = v
 	}
 	switch name {
-	case "write_file":
-		if content, ok := out["content"].(string); ok && len(content) > 0 {
-			lines := strings.Count(content, "\n") + 1
-			out["content"] = fmt.Sprintf("[omitted %d chars, %d lines — written via tool]", len(content), lines)
+	case "write_file", "edit_file":
+		path := slimStringArg(out, "path")
+		for k := range out {
+			delete(out, k)
 		}
-	case "edit_file":
-		if oldS, ok := out["old_snippet"].(string); ok && len(oldS) > 80 {
-			out["old_snippet"] = truncateForRef(oldS, 80)
+		if path != "" {
+			out["path"] = path
 		}
-		if newS, ok := out["new_snippet"].(string); ok && len(newS) > 80 {
-			out["new_snippet"] = truncateForRef(newS, 80)
-		}
+	case "read_file", "delete_file":
+		// keep path only — already small
 	}
 	return out
+}
+
+func slimStringArg(args map[string]interface{}, key string) string {
+	if args == nil {
+		return ""
+	}
+	v, ok := args[key]
+	if !ok || v == nil {
+		return ""
+	}
+	s, ok := v.(string)
+	if !ok {
+		return strings.TrimSpace(fmt.Sprint(v))
+	}
+	return strings.TrimSpace(s)
 }
 
 func truncateForRef(s string, max int) string {
@@ -104,7 +119,37 @@ func SlimToolResultForHistory(name, result string) string {
 	return fmt.Sprintf("[archived %s: %s]", name, preview)
 }
 
-const slimReadFilePreviewMax = 2000
+const slimReadFilePreviewMax = 12000
+
+// latestReadFileResultIDs returns tool-call IDs for the most recent read_file per path.
+// These stay full in LLM context even when older than ToolResultsKeepFull.
+func latestReadFileResultIDs(entries []session.Entry) map[string]struct{} {
+	latestByPath := map[string]string{}
+	for _, e := range entries {
+		if e.Role != "assistant" {
+			continue
+		}
+		for _, tc := range e.AssistantToolCalls {
+			if tc.Name != "read_file" {
+				continue
+			}
+			path := strings.TrimSpace(fmt.Sprint(tc.Arguments["path"]))
+			if path == "" {
+				continue
+			}
+			id := tc.ID
+			if id == "" {
+				id = tc.Name
+			}
+			latestByPath[filepath.Clean(path)] = id
+		}
+	}
+	out := make(map[string]struct{}, len(latestByPath))
+	for _, id := range latestByPath {
+		out[id] = struct{}{}
+	}
+	return out
+}
 
 func slimReadFileResultForHistory(result string) string {
 	body := strings.TrimSpace(result)

@@ -11,8 +11,9 @@ const (
 )
 
 const (
-	defaultMaxAcceptanceCycles = 10
-	defaultAcceptanceMaxTurns  = 10
+	defaultMaxAcceptanceCycles = 5
+	defaultAcceptanceMaxTurns  = 0
+	defaultMaxExitGateNudges   = 3
 )
 
 // SetAcceptanceLimits configures acceptance recovery (separate from maxTurns implement budget).

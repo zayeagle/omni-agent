@@ -3,10 +3,14 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/zayeagle/omnidev-agent/internal/tools"
+	"github.com/zayeagle/omnidev-agent/internal/session"
 )
 
 type projectKind int
@@ -16,6 +20,7 @@ const (
 	projectGo
 	projectNode
 	projectPython
+	projectStaticWeb
 )
 
 func detectProjectKind(dir string) projectKind {
@@ -69,19 +74,19 @@ type WorkspaceVerifyResult struct {
 }
 
 // VerifyProjectWorkspace runs project-appropriate non-interactive checks.
-func VerifyProjectWorkspace(ctx context.Context, dir string) (summary string, ok bool) {
-	r := VerifyProjectWorkspaceDetailed(ctx, dir)
+func VerifyProjectWorkspace(ctx context.Context, dir, instruction string, sess *session.Session) (summary string, ok bool) {
+	r := VerifyProjectWorkspaceDetailed(ctx, dir, instruction, sess)
 	return r.Summary, r.OK
 }
 
 // VerifyProjectWorkspaceDetailed runs checks and reports build vs test separately.
-func VerifyProjectWorkspaceDetailed(ctx context.Context, dir string) WorkspaceVerifyResult {
+func VerifyProjectWorkspaceDetailed(ctx context.Context, dir, instruction string, sess *session.Session) WorkspaceVerifyResult {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return WorkspaceVerifyResult{OK: true}
 	}
 
-	switch detectProjectKind(dir) {
+	switch resolveVerifyProfile(instruction, dir, sess) {
 	case projectGo:
 		return verifyGoWorkspaceDetailed(ctx, dir)
 	case projectNode:
@@ -90,9 +95,59 @@ func VerifyProjectWorkspaceDetailed(ctx context.Context, dir string) WorkspaceVe
 	case projectPython:
 		s, ok := verifyPythonWorkspace(ctx, dir)
 		return WorkspaceVerifyResult{Summary: s, BuildOK: ok, TestOK: ok, OK: ok}
+	case projectStaticWeb:
+		return verifyStaticWebWorkspace(dir)
 	default:
 		s, ok := verifyUnknownWorkspace(dir)
 		return WorkspaceVerifyResult{Summary: s, BuildOK: ok, TestOK: ok, OK: ok}
+	}
+}
+
+func verifyStaticWebWorkspace(dir string) WorkspaceVerifyResult {
+	var files []string
+	_ = filepath.WalkDir(dir, func(path string, d os.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == "node_modules" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := strings.ToLower(filepath.Ext(d.Name()))
+		if ext == ".html" || ext == ".htm" || ext == ".css" || ext == ".js" {
+			files = append(files, path)
+		}
+		return nil
+	})
+	if len(files) == 0 {
+		return WorkspaceVerifyResult{
+			Summary: "Deliverable check failed: no HTML/CSS/JS files found.",
+			OK:      false,
+		}
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil || len(strings.TrimSpace(string(data))) < 8 {
+			return WorkspaceVerifyResult{
+				Summary: "Deliverable check failed: empty or unreadable file " + filepath.Base(f),
+				OK:      false,
+			}
+		}
+		if tools.IsPlaceholderWriteContent(string(data)) {
+			return WorkspaceVerifyResult{
+				Summary: "Deliverable check failed: " + filepath.Base(f) + " contains placeholder text, not real content.",
+				OK:      false,
+			}
+		}
+	}
+	return WorkspaceVerifyResult{
+		Summary:  fmt.Sprintf("Deliverable check passed (%d web file(s); no compile step).", len(files)),
+		BuildOK:  true,
+		TestOK:   true,
+		TestsRan: false,
+		OK:       true,
 	}
 }
 
@@ -178,10 +233,15 @@ func npmScript(dir, name string) string {
 }
 
 func verifyPythonWorkspace(ctx context.Context, dir string) (string, bool) {
+	py := resolvePythonCommand()
+	if py == "" {
+		return "Python project detected but no python interpreter found (skipped).", true
+	}
+
 	ctx, cancel := context.WithTimeout(ctx, verifyTimeout)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "python", "-m", "compileall", "-q", ".")
+	cmd := exec.CommandContext(ctx, py, "-m", "compileall", "-q", ".")
 	cmd.Dir = dir
 	out, err := cmd.CombinedOutput()
 	if err != nil {
@@ -192,6 +252,15 @@ func verifyPythonWorkspace(ctx context.Context, dir string) (string, bool) {
 		return "Python compileall failed:\n" + summary, false
 	}
 	return "Python compileall passed.", true
+}
+
+func resolvePythonCommand() string {
+	for _, name := range []string{"python3", "python"} {
+		if path, err := exec.LookPath(name); err == nil {
+			return path
+		}
+	}
+	return ""
 }
 
 func verifyUnknownWorkspace(dir string) (string, bool) {

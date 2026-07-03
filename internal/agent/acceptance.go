@@ -54,7 +54,7 @@ func extractAcceptanceCriteria(ctx context.Context, a *Agent, instruction string
 			return mergeVerifyCommands(plan, instruction)
 		}
 	}
-	plan = heuristicAcceptancePlan(instruction)
+	plan = heuristicAcceptancePlan(instruction, a.resolveVerifyDir())
 	return mergeVerifyCommands(plan, instruction)
 }
 
@@ -87,7 +87,7 @@ Request:
 	return plan, nil
 }
 
-func heuristicAcceptancePlan(instruction string) AcceptancePlan {
+func heuristicAcceptancePlan(instruction, verifyDir string) AcceptancePlan {
 	text := strings.TrimSpace(instruction)
 	if text == "" {
 		text = "Complete the user request"
@@ -101,14 +101,26 @@ func heuristicAcceptancePlan(instruction string) AcceptancePlan {
 			},
 		}
 	}
-	return AcceptancePlan{
-		Criteria: []string{
-			"Address the user request: " + truncateForDigest(text, 240),
-			"Make necessary code or file changes (unless the request is analysis-only)",
+	criteria := []string{
+		"Address the user request: " + truncateForDigest(text, 240),
+		"Make necessary code or file changes (unless the request is analysis-only)",
+	}
+	switch resolveVerifyProfile(instruction, verifyDir, nil) {
+	case projectStaticWeb:
+		criteria = append(criteria, "HTML/CSS/JS deliverables exist and are non-empty (no compile step required)")
+	case projectGo:
+		criteria = append(criteria,
 			"Project builds (go build ./...) when go.mod is present",
 			"Tests pass (go test ./...) when _test.go files exist",
-		},
+		)
+	case projectNode:
+		criteria = append(criteria, "npm build/test scripts pass when package.json defines them")
+	case projectPython:
+		criteria = append(criteria, "Python sources compile (python -m compileall)")
+	default:
+		criteria = append(criteria, "Deliverables match the request (project-appropriate verification)")
 	}
+	return AcceptancePlan{Criteria: criteria}
 }
 
 func (a *Agent) resolveVerifyDir() string {
@@ -130,7 +142,13 @@ func countSessionTools(sess *session.Session) (writes, reads, searches, lists in
 		return 0, 0, 0, 0
 	}
 	for _, e := range sess.EntriesCopy() {
-		for _, tc := range e.AssistantToolCalls {
+		if e.Role != "tool" {
+			continue
+		}
+		for _, tc := range e.ToolCalls {
+			if !toolCallSucceeded(tc) {
+				continue
+			}
 			switch tc.Name {
 			case "write_file", "edit_file", "delete_file":
 				writes++
@@ -144,6 +162,10 @@ func countSessionTools(sess *session.Session) (writes, reads, searches, lists in
 		}
 	}
 	return writes, reads, searches, lists
+}
+
+func toolCallSucceeded(tc session.ToolCallEntry) bool {
+	return tc.Error == "" && strings.TrimSpace(tc.Result) != ""
 }
 
 func explorationOps(reads, searches, lists int) int {
@@ -212,6 +234,13 @@ func (a *Agent) runExitGate(ctx context.Context, msgCh chan<- tea.Msg, instructi
 	if !a.acceptanceStrict || !a.shouldRunExitGate() {
 		return true, false
 	}
+	if nudges != nil && *nudges >= defaultMaxExitGateNudges {
+		msgCh <- StreamChunkMsg{
+			Content: "Acceptance verification: reached retry limit — finishing with current progress.",
+			Done:    true,
+		}
+		return false, false
+	}
 
 	a.setState(StateVerifying)
 	msgCh <- AgentStateMsg{State: StateVerifying}
@@ -221,6 +250,8 @@ func (a *Agent) runExitGate(ctx context.Context, msgCh chan<- tea.Msg, instructi
 	plan := a.ensureAcceptancePlan(ctx, instruction)
 
 	if allMet && mech.allOK() {
+		a.exitGateVerified = true
+		a.lastAcceptanceStatuses = append([]CriterionStatus(nil), statuses...)
 		return true, false
 	}
 
@@ -258,8 +289,7 @@ func (a *Agent) persistAcceptanceCheckpoint(plan AcceptancePlan, statuses []Crit
 	cp.CriteriaStatus = append([]CriterionStatus(nil), statuses...)
 	cp.ExitGateNudges = nudges
 	cp.AcceptanceIncomplete = len(statuses) > 0 && !allCriteriaMet(statuses)
-	_ = a.cpStore.Save(cp)
-	a.rememberCheckpoint(cp)
+	a.saveCheckpoint(cp)
 }
 
 func (a *Agent) restoreAcceptanceFromCheckpoint() int {
@@ -314,7 +344,7 @@ func (a *Agent) runMechanicalVerify(ctx context.Context, dir string, plan Accept
 	res := mechanicalVerifyResult{WorkspaceOK: true, BuildOK: true, TestOK: true, CustomOK: true}
 	if dir != "" {
 		res.VerifyDir = dir
-		wr := VerifyProjectWorkspaceDetailed(ctx, dir)
+		wr := VerifyProjectWorkspaceDetailed(ctx, dir, latestUserInstruction(a.session), a.session)
 		if wr.Summary != "" {
 			parts = append(parts, wr.Summary)
 		}
@@ -338,7 +368,14 @@ func (a *Agent) runMechanicalVerify(ctx context.Context, dir string, plan Accept
 		res.Diagnosis = diagnoseMechanicalVerify(dir, res.BuildOK, res.TestOK, res.TestsRan, res.Summary)
 	}
 	if res.Summary != "" {
-		a.session.AddWithState("system", "[VERIFICATION]\n"+res.Summary, StateVerifying.String(), 0)
+		if res.Summary != a.lastVerifySummary {
+			a.lastVerifySummary = res.Summary
+			if !res.allOK() {
+				a.session.AddWithState("system", "[VERIFICATION]\n"+res.Summary, StateVerifying.String(), 0)
+			} else {
+				a.logRun("verify", "mechanical ok: %s", truncateForDigest(res.Summary, 240))
+			}
+		}
 	}
 	return res
 }
@@ -794,7 +831,7 @@ func (a *Agent) clearAcceptanceIncompleteCheckpoint() {
 	}
 	cp.AcceptanceIncomplete = false
 	cp.ExitGateNudges = 0
-	_ = a.cpStore.Save(cp)
+	a.saveCheckpoint(cp)
 }
 
 func (a *Agent) emitChecklistInit(msgCh chan<- tea.Msg, plan AcceptancePlan) {
@@ -858,13 +895,15 @@ func (a *Agent) emitVerificationProgress(msgCh chan<- tea.Msg, statuses []Criter
 	}
 }
 
-func auditSubTaskResults(results []TaskResult) bool {
+func auditSubTaskResults(results []TaskResult, plannedTaskCount int) bool {
+	if plannedTaskCount > 0 && len(results) < plannedTaskCount {
+		return false
+	}
 	for _, r := range results {
-		if !r.Success {
+		if r.Skipped || !r.Success {
 			return false
 		}
 	}
-	// No recorded sub-task failures (empty results = no parallel dispatch, not a failure).
 	return true
 }
 

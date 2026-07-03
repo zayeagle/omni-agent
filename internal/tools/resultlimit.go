@@ -12,7 +12,7 @@ import (
 
 // ResultLimits controls inline tool output budgets (Claude Code / Cursor-style).
 type ResultLimits struct {
-	MaxChars            int    // inline char budget; default 8000
+	MaxChars            int    // inline char budget; default 65536
 	SpoolDir            string // full payloads when not already a file; default .ai_history/tool_spool/
 	SearchMaxLines      int    // max match lines for search_code; default 100
 	ListDirMaxEntries   int    // max directory entries; default 200
@@ -23,11 +23,11 @@ var globalLimits = DefaultResultLimits()
 
 func DefaultResultLimits() ResultLimits {
 	return ResultLimits{
-		MaxChars:             8000,
+		MaxChars:             65536,
 		SpoolDir:             ".ai_history/tool_spool/",
 		SearchMaxLines:       100,
 		ListDirMaxEntries:    200,
-		ReadFileDefaultLimit: 300,
+		ReadFileDefaultLimit: 0,
 	}
 }
 
@@ -45,9 +45,7 @@ func SetResultLimits(l ResultLimits) {
 	if l.ListDirMaxEntries > 0 {
 		globalLimits.ListDirMaxEntries = l.ListDirMaxEntries
 	}
-	if l.ReadFileDefaultLimit > 0 {
-		globalLimits.ReadFileDefaultLimit = l.ReadFileDefaultLimit
-	}
+	globalLimits.ReadFileDefaultLimit = l.ReadFileDefaultLimit
 }
 
 func effectiveLimits() ResultLimits {

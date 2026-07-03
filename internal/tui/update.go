@@ -19,20 +19,33 @@ import (
 
 // Update handles all tea.Msg types for the TUI model.
 func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	return withForcedRepaint(m.update(msg))
+}
+
+func (m *model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	// Unwrap agentMsgBatch — dispatch inner msg, re-cue channel read
 	if batch, ok := msg.(agentMsgBatch); ok {
 		m.handleAgentMsg(batch.msg)
 		m.agentCh = batch.ch
+		var cmds []tea.Cmd
 		if batch.ch != nil {
-			return m, readAgentMsg(batch.ch)
+			cmds = append(cmds, readAgentMsg(batch.ch))
 		}
-		return m, nil
+		if c := m.agentFollowUpCmd(batch.msg); c != nil {
+			cmds = append(cmds, c)
+		}
+		if len(cmds) == 0 {
+			return m, nil
+		}
+		return m, tea.Batch(cmds...)
 	}
 
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
-		m.width = msg.Width
-		m.height = msg.Height
+		m.width, m.height = clampTerminalSize(msg.Width, msg.Height)
+		if m.isWorking() {
+			m.relockChromeBudget()
+		}
 
 	// ── Direct agent messages (first message, before channel loop starts) ──
 	case agent.AgentStateMsg:
@@ -43,10 +56,12 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.handleAgentMsg(msg)
 	case agent.ToolResultMsg:
 		m.handleAgentMsg(msg)
+		return m, m.agentFollowUpCmd(msg)
 	case agent.SubtaskMsg:
 		m.handleAgentMsg(msg)
 	case agent.TaskPlanMsg:
 		m.handleAgentMsg(msg)
+		return m, m.agentFollowUpCmd(msg)
 	case agent.TaskPlanConfirmMsg:
 		m.handleAgentMsg(msg)
 	case agent.CheckpointPromptMsg:
@@ -89,12 +104,16 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// ── Spinner animation tick ──
 	case spinnerTickMsg:
-		if m.isWorking() {
+		if m.isWorking() || m.hasRunningSubTasks() {
 			m.spinnerFrame = (m.spinnerFrame + 1) % 10
 			m.turns.TickSpinner()
-			return m, tea.Tick(150*time.Millisecond, func(t time.Time) tea.Msg {
+			tick := tea.Tick(150*time.Millisecond, func(t time.Time) tea.Msg {
 				return spinnerTickMsg{}
 			})
+			if m.spinnerFrame == 0 {
+				return m, tea.Batch(tick, syncWindowSizeCmd())
+			}
+			return m, tick
 		}
 		return m, nil
 
@@ -108,13 +127,19 @@ func (m *model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// ── Agent loop started (from startAgentLoop tea.Cmd) ──
 	case agentLoopStartedMsg:
+		m.lockChromeBudget()
+		m.lastToolName = ""
 		m.agentCh = msg.ch
-		return m, readAgentMsg(msg.ch)
+		return m, tea.Batch(readAgentMsg(msg.ch), syncWindowSizeCmd())
 
 	case agentLoopEndedMsg:
 		m.agentCh = nil
-		if t := m.currentTurn(); t != nil && t.FinalStatus == components.TurnRunning {
-			t.MarkDone()
+		m.unlockChromeBudget()
+		if t := m.currentTurn(); t != nil {
+			if t.FinalStatus == components.TurnRunning {
+				t.MarkDone()
+			}
+			m.ensureTurnCompletionPanel(t)
 		}
 		m.persistActiveSession()
 	}
@@ -271,13 +296,13 @@ func (m *model) handleKey(msg tea.KeyMsg) tea.Cmd {
 			m.input.MoveEnd()
 		}
 	case tea.KeyUp:
-		if m.isWorking() || keyScrollsTranscript(msg) {
+		if m.isWorking() || keyScrollsTranscript(msg) || strings.TrimSpace(m.input.Text()) == "" {
 			m.scrollUp(3)
 		} else {
 			m.input.HistPrev()
 		}
 	case tea.KeyDown:
-		if m.isWorking() || keyScrollsTranscript(msg) {
+		if m.isWorking() || keyScrollsTranscript(msg) || strings.TrimSpace(m.input.Text()) == "" {
 			m.scrollDown(3)
 		} else {
 			m.input.HistNext()
@@ -341,7 +366,7 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 	case agent.StreamChunkMsg:
 		trimmed := strings.TrimSpace(msg.Content)
 		if strings.HasPrefix(trimmed, "── Acceptance verification") || strings.HasPrefix(trimmed, "── Acceptance failure") {
-			t.ShowAcceptanceReport(trimmed, false, 0, 0)
+			// Checklist + completion panel cover acceptance; inline status blocks flood the transcript.
 			break
 		}
 		if strings.Contains(trimmed, "Requirements analysis") {
@@ -394,6 +419,7 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 		t.SetTasks(items)
 		t.StartStep(components.StepPlan)
 		t.CompleteStep(components.StepPlan, fmt.Sprintf("%d tasks", len(items)))
+		m.relockChromeBudget()
 
 	case agent.TaskPlanConfirmMsg:
 		m.planConfirming = true
@@ -409,12 +435,8 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 			} else {
 				t.SetCompletion(msg.Summary, msg.ProjectDir)
 			}
-			for _, tk := range t.Tasks {
-				if tk.Status != components.StatusFailed && tk.Status != components.StatusSuccess {
-					tk.Status = components.StatusSuccess
-				}
-			}
 		}
+		t.FinalizeTasksOnComplete()
 		m.turns.ScrollToBottom()
 
 	case agent.VerificationProgressMsg:
@@ -457,12 +479,40 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 				}
 				totalN = len(msg.Criteria)
 			}
-			if detail != "" {
-				t.SetCompletionReport(msg.Summary, msg.ProjectDir, detail, msg.AcceptancePassed, passedN, totalN, true, msg.Reason)
-			} else {
-				t.SetCompletionReport(msg.Summary, msg.ProjectDir, "", false, 0, 0, true, msg.Reason)
+			failed := !components.IsIterationLimitReason(msg.Reason)
+			failReason := msg.Reason
+			if !failed {
+				failReason = ""
 			}
-			t.MarkError(msg.Reason)
+			if detail != "" {
+				t.SetCompletionReport(msg.Summary, msg.ProjectDir, detail, msg.AcceptancePassed, passedN, totalN, failed, failReason)
+			} else {
+				t.SetCompletionReport(msg.Summary, msg.ProjectDir, "", false, 0, 0, failed, failReason)
+			}
+			if failed {
+				t.MarkError(msg.Reason)
+				if block := strings.TrimSpace(msg.Reason); block != "" {
+					t.AddStatusBlock(block)
+				}
+			}
+			for _, r := range msg.SubTaskResults {
+				if r.Success {
+					continue
+				}
+				status := components.StatusFailed
+				if r.Skipped {
+					status = components.StatusSkipped
+				}
+				err := strings.TrimSpace(r.Error)
+				if err == "" {
+					if r.Skipped {
+						err = "skipped"
+					} else {
+						err = "failed"
+					}
+				}
+				t.UpdateTaskStatus(r.TaskID, status, err)
+			}
 			for _, tk := range t.Tasks {
 				if tk.Status == components.StatusRunning || tk.Status == components.StatusPending {
 					tk.Status = components.StatusFailed
@@ -477,6 +527,7 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 	// ── Tool calls ──
 	case agent.ToolCallMsg:
 		t.StartStep(components.StepExec)
+		m.lastToolName = msg.Name
 		t.AddToolCallSubtask(msg.SubtaskID, msg.Name, toolArgsSummary(msg.Args))
 
 	case agent.ToolResultMsg:
@@ -503,6 +554,8 @@ func (m *model) handleAgentMsg(msg tea.Msg) {
 			t.UpdateTaskStatus(msg.TaskID, components.StatusSuccess, "")
 		case "error":
 			t.UpdateTaskStatus(msg.TaskID, components.StatusFailed, desc)
+		case "skipped":
+			t.UpdateTaskStatus(msg.TaskID, components.StatusSkipped, desc)
 		}
 		t.RecomputeTaskBlocked()
 
@@ -697,7 +750,7 @@ func NewStatusInfo(a *agent.Agent, cfg *config.Config) string {
 	sb.WriteString("  Base URL:     " + cfg.BaseURL + "\n")
 	sb.WriteString("  Max turns:    " + config.FormatTurnLimit(cfg.MaxTurns) + "\n")
 	sb.WriteString("  Sub-agent max turns: " + config.FormatTurnLimit(cfg.SubAgentMaxTurns) + "\n")
-	sb.WriteString("  Timeout:      " + fmt.Sprintf("%d", cfg.Timeout) + "s\n")
+	sb.WriteString("  Timeout:      " + config.FormatTimeoutSec(cfg.Timeout) + "\n")
 	sb.WriteString("  Tools:        " + fmt.Sprintf("%d", a.Toolbox().Count()) + " registered\n")
 	if a.Permissions().Interactive() {
 		sb.WriteString("  Permissions:  confirm (dangerous ops need approval)\n")

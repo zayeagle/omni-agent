@@ -128,6 +128,10 @@ internal/session/      Session store and export
 docs/                  Requirements and guides
 ```
 
+### AI assistant conventions (Cursor / Codex / Claude Code)
+
+When developing this repo with an external coding agent, see [`docs/ai-dev-conventions.md`](docs/ai-dev-conventions.md). Platform entry points: [`.cursor/rules/`](.cursor/rules/), [`AGENTS.md`](AGENTS.md), [`CLAUDE.md`](CLAUDE.md), [`rules/`](rules/).
+
 ---
 
 ## License

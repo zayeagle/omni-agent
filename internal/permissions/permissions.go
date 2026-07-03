@@ -3,9 +3,8 @@ package permissions
 import "fmt"
 
 // Level represents the safety classification of an operation.
-// v1.2: file read/search are LevelSafe (auto-execute);
-//
-//	file write/edit/delete, shell exec, and system commands are LevelDangerous (confirm).
+// v1.3+ (需求文档 §2.4): read/search/list are LevelSafe (auto-execute);
+// write/edit/delete, shell exec, and system commands are LevelDangerous (confirm).
 type Level int
 
 const (

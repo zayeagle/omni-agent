@@ -57,9 +57,19 @@ func TestStrictAgentLoopPassesExitGateAfterToolRounds(t *testing.T) {
 	sess := session.New()
 	sess.AddWithState("user", "implement feature", StateThinking.String(), 0)
 	for i := 0; i < 2; i++ {
-		sess.Add(session.Entry{Role: "assistant", AssistantToolCalls: []session.ToolCallData{{Name: "read_file"}}})
+		sess.Add(session.Entry{
+			Role: "tool",
+			ToolCalls: []session.ToolCallEntry{{
+				Name: "read_file", Result: "ok", Allowed: true,
+			}},
+		})
 	}
-	sess.Add(session.Entry{Role: "assistant", AssistantToolCalls: []session.ToolCallData{{Name: "write_file"}}})
+	sess.Add(session.Entry{
+		Role: "tool",
+		ToolCalls: []session.ToolCallEntry{{
+			Name: "write_file", Result: "ok", Allowed: true,
+		}},
+	})
 
 	a := newStrictTestAgent(mock, toolbox, sess)
 	a.SetSubAgent(true)

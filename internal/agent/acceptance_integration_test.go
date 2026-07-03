@@ -60,7 +60,8 @@ func TestAllCriteriaMet(t *testing.T) {
 }
 
 func TestScaleSubAgentLimits(t *testing.T) {
-	turns, timeout := scaleSubAgentLimits(Task{ID: "1", Description: repeatString("x", 250)}, 50, defaultScaledTimeout())
+	base := 180 * time.Second
+	turns, timeout := scaleSubAgentLimits(Task{ID: "1", Description: repeatString("x", 250)}, 50, base)
 	if turns < 60 {
 		t.Fatalf("expected scaled turns >= 60, got %d", turns)
 	}
@@ -71,17 +72,27 @@ func TestScaleSubAgentLimits(t *testing.T) {
 
 func sessionWithTools(writes, reads, searches, lists int) *session.Session {
 	s := session.New()
+	addOK := func(name string) {
+		s.Add(session.Entry{
+			Role: "tool",
+			ToolCalls: []session.ToolCallEntry{{
+				Name:    name,
+				Result:  "ok",
+				Allowed: true,
+			}},
+		})
+	}
 	for i := 0; i < writes; i++ {
-		s.Add(session.Entry{Role: "assistant", AssistantToolCalls: []session.ToolCallData{{Name: "write_file"}}})
+		addOK("write_file")
 	}
 	for i := 0; i < reads; i++ {
-		s.Add(session.Entry{Role: "assistant", AssistantToolCalls: []session.ToolCallData{{Name: "read_file"}}})
+		addOK("read_file")
 	}
 	for i := 0; i < searches; i++ {
-		s.Add(session.Entry{Role: "assistant", AssistantToolCalls: []session.ToolCallData{{Name: "search_code"}}})
+		addOK("search_code")
 	}
 	for i := 0; i < lists; i++ {
-		s.Add(session.Entry{Role: "assistant", AssistantToolCalls: []session.ToolCallData{{Name: "list_dir"}}})
+		addOK("list_dir")
 	}
 	return s
 }

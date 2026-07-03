@@ -14,8 +14,17 @@ type Request struct {
 }
 
 type Response struct {
-	Content   string     `json:"content"`
-	ToolCalls []ToolCall `json:"tool_calls,omitempty"`
+	Content      string     `json:"content"`
+	ToolCalls    []ToolCall `json:"tool_calls,omitempty"`
+	FinishReason string     `json:"finish_reason,omitempty"`
+	Usage        Usage      `json:"usage,omitempty"`
+}
+
+// Usage reports token consumption from the provider (when available).
+type Usage struct {
+	PromptTokens       int `json:"prompt_tokens"`
+	CompletionTokens   int `json:"completion_tokens"`
+	CachedPromptTokens int `json:"cached_prompt_tokens"` // DeepSeek prompt_cache_hit_tokens / OpenAI cached
 }
 
 type Chunk struct {

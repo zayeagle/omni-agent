@@ -34,6 +34,9 @@ type ToolCallEntry struct {
 	Result    string      `json:"result,omitempty"`
 	Error     string      `json:"error,omitempty"`
 	Allowed   bool        `json:"allowed"`
+	// LLMResult is the frozen tool payload sent to the LLM (set once when archived).
+	// Full Result/Error remain for TUI and persistence.
+	LLMResult string `json:"llm_result,omitempty"`
 }
 
 type Session struct {
@@ -89,6 +92,20 @@ func (s *Session) EntriesCopy() []Entry {
 	out := make([]Entry, len(s.Entries))
 	copy(out, s.Entries)
 	return out
+}
+
+// MutateToolCalls updates tool call entries in place (e.g. freeze LLM payloads).
+func (s *Session) MutateToolCalls(fn func(entryIdx int, tc *ToolCallEntry)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for i := range s.Entries {
+		if s.Entries[i].Role != "tool" {
+			continue
+		}
+		for j := range s.Entries[i].ToolCalls {
+			fn(i, &s.Entries[i].ToolCalls[j])
+		}
+	}
 }
 
 // ReplaceEntries replaces in-memory entries (e.g. after context compaction).

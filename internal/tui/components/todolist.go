@@ -40,8 +40,8 @@ func SortTasksByID(tasks []*TaskEntry) {
 
 // RenderTodoList renders a Cursor-style "To-dos N" checklist box.
 // liveStatus is shown on the header line after the count (e.g. "Executing").
-// When collapseCompleted is true and every task succeeded, returns a one-line summary.
-func RenderTodoList(tasks []*TaskEntry, width int, collapseCompleted bool, liveStatus string) []string {
+// spinnerFrame animates the icon for StatusRunning tasks (use 0 when static).
+func RenderTodoList(tasks []*TaskEntry, width int, collapseCompleted bool, liveStatus string, spinnerFrame int) []string {
 	if len(tasks) == 0 {
 		return nil
 	}
@@ -52,14 +52,14 @@ func RenderTodoList(tasks []*TaskEntry, width int, collapseCompleted bool, liveS
 		width = 60
 	}
 
-	done, failed := taskCounts(tasks)
+	done, failed, running := taskCounts(tasks)
 	if collapseCompleted && failed == 0 && done == len(tasks) {
-		header := renderTodoHeader(done, len(tasks), liveStatus, true)
+		header := renderTodoHeader(done, len(tasks), liveStatus, true, running)
 		return []string{header, ""}
 	}
 
-	header := renderTodoHeader(done, len(tasks), liveStatus, false)
-	box := RenderTodoListBox(tasks, width)
+	header := renderTodoHeader(done, len(tasks), liveStatus, false, running)
+	box := RenderTodoListBox(tasks, width, spinnerFrame)
 	if box == "" {
 		return []string{header, ""}
 	}
@@ -67,7 +67,7 @@ func RenderTodoList(tasks []*TaskEntry, width int, collapseCompleted bool, liveS
 }
 
 // RenderTodoListBox renders only the bordered task checklist (no header).
-func RenderTodoListBox(tasks []*TaskEntry, width int) string {
+func RenderTodoListBox(tasks []*TaskEntry, width int, spinnerFrame int) string {
 	if len(tasks) == 0 {
 		return ""
 	}
@@ -86,17 +86,17 @@ func RenderTodoListBox(tasks []*TaskEntry, width int) string {
 		innerWidth = 20
 	}
 
-	rows := renderTodoRows(tasks, innerWidth)
+	rows := renderTodoRows(tasks, innerWidth, spinnerFrame)
 	if len(rows) == 0 {
 		return ""
 	}
 	return todoBoxStyle.Width(boxWidth).Render(strings.Join(rows, "\n"))
 }
 
-func renderTodoRows(tasks []*TaskEntry, innerWidth int) []string {
+func renderTodoRows(tasks []*TaskEntry, innerWidth int, spinnerFrame int) []string {
 	var rows []string
 	for _, tk := range tasks {
-		icon, iconStyle := todoStatusIcon(tk.Status)
+		icon, iconStyle := todoStatusIcon(tk.Status, spinnerFrame)
 		label := tk.Description
 		prefix := icon + " "
 		prefixWidth := runewidth.StringWidth(prefix)
@@ -119,12 +119,19 @@ func renderTodoRows(tasks []*TaskEntry, innerWidth int) []string {
 				rows = append(rows, todoErrorStyle.Render("    → "+el))
 			}
 		}
+		if tk.Status == StatusSkipped && strings.TrimSpace(tk.Result) != "" {
+			errLines := WrapDisplayWidth(tk.Result, innerWidth-4)
+			for _, el := range errLines {
+				rows = append(rows, todoDependsStyle.Render("    → "+el))
+			}
+		}
 	}
 	return rows
 }
 
-func renderTodoHeader(done, total int, liveStatus string, allDone bool) string {
-	base := fmt.Sprintf("To-dos %d/%d", done, total)
+func renderTodoHeader(done, total int, liveStatus string, allDone bool, running int) string {
+	progress := todoDisplayProgress(done, running, total)
+	base := fmt.Sprintf("To-dos %d/%d", progress, total)
 	if allDone {
 		base += " · all done"
 	}
@@ -132,30 +139,52 @@ func renderTodoHeader(done, total int, liveStatus string, allDone bool) string {
 	b.WriteString(todoHeaderStyle.Render(base))
 	if s := strings.TrimSpace(liveStatus); s != "" {
 		b.WriteString(todoStatusStyle.Render(" · Status: " + s))
+	} else if running > 1 && done+running < total {
+		b.WriteString(todoStatusStyle.Render(fmt.Sprintf(" · %d in progress", running)))
 	}
 	return b.String()
 }
 
-func taskCounts(tasks []*TaskEntry) (done, failed int) {
+// todoDisplayProgress is the header numerator: completed plus in-flight work (at least 1 when any task runs).
+func todoDisplayProgress(done, running, total int) int {
+	if total == 0 {
+		return 0
+	}
+	if running == 0 {
+		return done
+	}
+	if done == 0 && running == 1 {
+		return 1
+	}
+	progress := done + running
+	if progress > total {
+		return total
+	}
+	return progress
+}
+
+func taskCounts(tasks []*TaskEntry) (done, failed, running int) {
 	for _, tk := range tasks {
 		switch tk.Status {
 		case StatusSuccess:
 			done++
 		case StatusFailed:
 			failed++
+		case StatusRunning:
+			running++
 		}
 	}
-	return done, failed
+	return done, failed, running
 }
 
-func todoStatusIcon(status ItemStatus) (string, lipgloss.Style) {
+func todoStatusIcon(status ItemStatus, spinnerFrame int) (string, lipgloss.Style) {
 	switch status {
 	case StatusSuccess:
 		return "✓", todoIconOK
 	case StatusFailed:
 		return "✗", todoIconFail
 	case StatusRunning:
-		return "◌", todoIconRun
+		return spinnerFrames[spinnerFrame%len(spinnerFrames)], todoIconRun
 	case StatusBlocked:
 		return "⊘", todoIconPending
 	case StatusSkipped:

@@ -84,12 +84,14 @@ func main() {
 	cpStore := agent.NewCheckpointStore(".ai_history/checkpoints/")
 
 	a := agent.New(provider, permChecker, toolbox, sess)
-	if runLog, err := runlog.NewInExecutableDir(); err != nil {
+	if runLog, err := runlog.OpenProcess(); err != nil {
 		fmt.Fprintf(os.Stderr, "run log: %v\n", err)
 	} else {
 		a.SetRunLog(runLog)
-		fmt.Fprintf(os.Stderr, "Run log: %s\n", runLog.Path())
-		defer func() { _ = runLog.Close() }()
+		if flags.prompt != "" {
+			fmt.Fprintf(os.Stderr, "Run log: %s\n", runLog.Path())
+		}
+		defer func() { _ = runlog.CloseProcess() }()
 	}
 	a.SetMaxTurns(config.NormalizeTurnLimit(cfg.MaxTurns))
 	if cfg.MaxAcceptanceRecoveryCycles > 0 || cfg.AcceptanceMaxTurns > 0 {
@@ -150,6 +152,7 @@ func main() {
 			<-sigCh
 			fmt.Fprintf(os.Stderr, "\nSaving session...\n")
 			_ = sessionStore.SaveActive(a.Session())
+			_ = runlog.CloseProcess()
 			fmt.Fprintf(os.Stderr, "Interrupted. Session preserved.\n")
 			os.Exit(0)
 		}()

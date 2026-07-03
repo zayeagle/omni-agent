@@ -14,13 +14,14 @@ import (
 
 func runTUI(a *agent.Agent, cfg *config.Config, guard *agent.ProjectAwarenessGuard, store *session.Store) {
 	var opts []tea.ProgramOption
-	// Default: inline mode so the terminal can select/copy text. Set OMNIDEV_ALT_SCREEN=1 for full-screen.
-	if os.Getenv("OMNIDEV_ALT_SCREEN") == "1" {
+	if tui.TUIMode() == "alt" {
 		opts = append(opts, tea.WithAltScreen())
 	}
-	if os.Getenv("OMNIDEV_NO_MOUSE") != "1" {
-		opts = append(opts, tea.WithMouseCellMotion())
+	if tui.ForceFullRepaint() {
+		fmt.Fprintln(os.Stderr, "omnidev-agent: WSL/IDE terminal — alt-screen + full repaint each frame")
 	}
+	opts = append(opts, tui.MouseProgramOptions()...)
+	opts = append(opts, tea.WithFilter(tui.WindowSizeFilter()))
 
 	p := tea.NewProgram(tui.New(a, cfg, guard, store, appVersion, buildTime), opts...)
 	if _, err := p.Run(); err != nil {

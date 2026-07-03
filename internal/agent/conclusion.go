@@ -154,14 +154,6 @@ func extractConclusionFromSession(sess *session.Session, results []TaskResult) s
 				break
 			}
 		}
-		for _, e := range entries {
-			if e.Role != "system" {
-				continue
-			}
-			if strings.Contains(e.Content, "[VERIFICATION") {
-				parts = append(parts, strings.TrimSpace(e.Content))
-			}
-		}
 	}
 	return strings.TrimSpace(strings.Join(parts, "\n\n"))
 }
@@ -169,6 +161,42 @@ func extractConclusionFromSession(sess *session.Session, results []TaskResult) s
 // BuildFinalConclusion produces the user-facing completion text shown above the project path.
 func (a *Agent) BuildFinalConclusion(ctx context.Context, results []TaskResult, criteria []CriterionStatus) string {
 	return a.BuildSessionSummary(ctx, SessionOutcomeSuccess, "", results, criteria)
+}
+
+// BuildFinalConclusionFast returns an immediate user-facing summary without blocking on LLM synthesis.
+func (a *Agent) BuildFinalConclusionFast(outcome SessionOutcome, stopReason string, results []TaskResult, criteria []CriterionStatus) string {
+	instruction := latestUserInstruction(a.session)
+	var body string
+	if extracted := extractConclusionFromSession(a.session, results); hasSubstantialConclusionText(extracted) && outcome == SessionOutcomeSuccess {
+		body = trimConclusion(extracted)
+	} else {
+		body = fallbackSessionSummary(outcome, stopReason, instruction, results, criteria)
+	}
+	return formatFinalStatusBlock(outcome, body)
+}
+
+// formatFinalStatusBlock prepends a mandatory final-status line for TUI/headless output.
+func formatFinalStatusBlock(outcome SessionOutcome, body string) string {
+	header := finalStatusLabel(outcome)
+	body = strings.TrimSpace(body)
+	if body == "" {
+		return header
+	}
+	if strings.HasPrefix(body, header) {
+		return body
+	}
+	return header + "\n\n" + body
+}
+
+func finalStatusLabel(outcome SessionOutcome) string {
+	switch outcome {
+	case SessionOutcomeFailed:
+		return "【最终状态】失败 — 任务未完成"
+	case SessionOutcomePartial:
+		return "【最终状态】部分完成 — 已达迭代上限或验收未完全通过"
+	default:
+		return "【最终状态】成功 — 任务已完成"
+	}
 }
 
 // BuildSessionSummary synthesizes a user-facing summary for success, failure, or iteration-limit stops.
@@ -339,6 +367,9 @@ func formatFailedFallbackSummary(stopReason, instruction string, results []TaskR
 	}
 	b.WriteString("Failure reason:\n")
 	b.WriteString(reason + "\n")
+	if failures := SummarizeSubTaskFailures(results); failures != "" && !strings.Contains(reason, failures) {
+		b.WriteString(failures + "\n")
+	}
 	if len(criteria) > 0 {
 		b.WriteString("\n" + formatVerificationSummary(criteria) + "\n")
 	}

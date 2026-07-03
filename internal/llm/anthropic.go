@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"time"
 )
 
 const anthropicAPIVersion = "2023-06-01"
@@ -30,7 +29,7 @@ func NewAnthropic(baseURL, apiKey, model string, opts Options) *AnthropicClient 
 		model:   model,
 		opts:    opts,
 		httpClient: &http.Client{
-			Timeout: time.Duration(opts.TimeoutSec) * time.Second,
+			Timeout: HTTPClientTimeout(opts.TimeoutSec),
 		},
 	}
 }
@@ -53,7 +52,7 @@ func (c *AnthropicClient) Chat(ctx context.Context, req *Request) (*Response, er
 	}
 	c.setHeaders(httpReq)
 
-	httpResp, err := c.httpClient.Do(httpReq)
+	httpResp, err := httpClientForContext(ctx, c.opts.TimeoutSec).Do(httpReq)
 	if err != nil {
 		return nil, err
 	}
@@ -104,7 +103,7 @@ func (c *AnthropicClient) Stream(ctx context.Context, req *Request) (<-chan *Chu
 	}
 	c.setHeaders(httpReq)
 
-	httpResp, err := c.httpClient.Do(httpReq)
+	httpResp, err := httpClientForContext(ctx, c.opts.TimeoutSec).Do(httpReq)
 	if err != nil {
 		return nil, err
 	}

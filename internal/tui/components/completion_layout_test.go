@@ -5,23 +5,60 @@ import (
 	"testing"
 )
 
-func TestCompletionPanelLayout_ShowsTasksAndSummary(t *testing.T) {
+func TestCompletionPanelLayout_NoDuplicateTasks(t *testing.T) {
 	tn := NewTurn(1, "build snake")
 	tn.SetTasks([]*TaskEntry{
 		{ID: "1", Description: "backend", Status: StatusSuccess},
 		{ID: "2", Description: "frontend", Status: StatusSuccess},
 	})
-	tn.SetCompletion("Changes & optimizations:\n- snake game complete\n\nNext steps:\n- polish UI", "/tmp/proj")
+	tn.SetCompletion("done", "/tmp/proj")
 	panel := CompletionPanelLayout(tn, 80)
 	body := strings.Join(panel.Lines, "\n")
-	for _, want := range []string{"Completed sub-tasks", "backend", "Summary", "snake game", "Project location"} {
-		if !strings.Contains(body, want) {
-			t.Fatalf("missing %q in:\n%s", want, body)
-		}
+	if strings.Contains(body, "Completed sub-tasks") {
+		t.Fatalf("completion panel must not repeat task list:\n%s", body)
 	}
-	idxSummary := strings.Index(body, "Summary")
-	idxProject := strings.Index(body, "Project location")
-	if idxSummary < 0 || idxProject < 0 || idxSummary > idxProject {
-		t.Fatalf("expected Summary before Project location:\n%s", body)
+}
+
+func TestCompletionLogLines(t *testing.T) {
+	done := NewTurn(1, "x")
+	done.SetCompletion("summary", "/tmp")
+	lines := CompletionLogLines(done)
+	if len(lines) == 0 || !strings.Contains(lines[0], "Task completed") {
+		t.Fatalf("want completed log, got %v", lines)
+	}
+
+	fail := NewTurn(2, "x")
+	fail.SetCompletionReport("", "", "", false, 0, 0, true, "err")
+	lines = CompletionLogLines(fail)
+	if len(lines) == 0 || !strings.Contains(lines[0], "Task incomplete") {
+		t.Fatalf("want incomplete log, got %v", lines)
+	}
+
+	partial := NewTurn(3, "x")
+	partial.SetTasks([]*TaskEntry{
+		{ID: "1", Description: "backend", Status: StatusSuccess},
+		{ID: "2", Description: "frontend", Status: StatusSuccess},
+	})
+	partial.SetCompletionReport("", "", "", false, 0, 0, true, "task iteration limit (20)")
+	lines = CompletionLogLines(partial)
+	if len(lines) == 0 || !strings.Contains(lines[0], "Task completed") {
+		t.Fatalf("iteration limit should show completed log, got %v", lines)
+	}
+	if strings.Contains(strings.Join(lines, "\n"), "iteration limit") {
+		t.Fatalf("iteration limit reason should not appear in completion log, got %v", lines)
+	}
+}
+
+func TestTaskPanelLines_StillVisibleAfterCompletion(t *testing.T) {
+	tn := NewTurn(1, "x")
+	tn.SetTasks([]*TaskEntry{{ID: "1", Description: "work", Status: StatusSuccess}})
+	tn.SetCompletion("done", "/tmp")
+	lines := TaskPanelLines(tn, 80, "Working", 0)
+	if len(lines) == 0 {
+		t.Fatal("task panel should remain visible after completion")
+	}
+	joined := strings.Join(lines, "\n")
+	if !strings.Contains(joined, "To-dos") {
+		t.Fatalf("expected To-dos header, got:\n%s", joined)
 	}
 }
