@@ -1,5 +1,5 @@
 ---
-description: omnidev-agent 核心协作约束（存储目录、自研模块、权限、日志）
+description: omnidev-agent 核心协作约束（存储目录、自研模块、权限）
 alwaysApply: true
 ---
 
@@ -11,14 +11,10 @@ alwaysApply: true
 
 | 目录 | 用途 |
 |------|------|
-| `.ai_history/logs/` | **开发本项目**时外部助手（你）追加协作日志 |
+| `.ai_history/logs/` | **开发本项目**时的 `/od` 生命周期归档（可选，手维护） |
 | `.ai_history/sessions/` | **程序运行时** TUI/headless 会话（仅 omnidev-agent 写入） |
 
 禁止交叉写入。
-
-## 每 turn 结束前（强制）
-
-追加 `.ai_history/logs/YYYYMMDD-session.{jsonl,md}`：用户输入、助手回复、工具调用、关键决策。
 
 ## 开发红线
 

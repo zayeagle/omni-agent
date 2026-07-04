@@ -21,7 +21,7 @@
 
 | 目录 | 用途 | 谁写入 |
 |------|------|--------|
-| `.ai_history/logs/` | 开发 omnidev-agent 期间，外部助手的协作对话与工具记录 | Cursor / Codex / Claude Code **每 turn 结束前追加** |
+| `.ai_history/logs/` | 开发 omnidev-agent 期间的 `/od` 生命周期归档（JSONL/MD） | 人工或 `/od` 流程手维护（**非强制**） |
 | `.ai_history/sessions/` | omnidev-agent **程序运行时**（TUI / ` -p`）的会话快照 | 程序自动 `Save` / `Export` |
 
 - **禁止**把运行时 TUI 会话写入 `logs/`。
@@ -30,16 +30,9 @@
 
 ---
 
-## 3. 协作日志（外部助手强制）
+## 3. 协作日志（可选归档）
 
-每轮对话结束前，**追加**写入当日文件（不覆盖历史行）：
-
-- JSONL：`.ai_history/logs/YYYYMMDD-session.jsonl`  
-  字段：`timestamp`、`role`、`content`、可选 `tool_calls`
-- Markdown：`.ai_history/logs/YYYYMMDD-session.md`（人类可读摘要）
-
-内容须含：用户原文、助手回复要点、工具调用清单、关键决策。  
-对应需求文档 §3.4 / §4.1-b。
+`.ai_history/logs/` 用于保留 `/od` Phase 0–5 的代表性会话摘要，供评审追溯开发过程。**外部助手无需每 turn 自动追加**；需要时人工或 `/od` 流程维护 `YYYYMMDD-session.{jsonl,md}` 即可。格式见 [`.ai_history/logs/README.md`](.ai_history/logs/README.md)。
 
 ---
 
@@ -146,7 +139,6 @@ tests/                 # 集成测试
 - [ ] `go test ./...` 全绿
 - [ ] 未引入 Agent 框架依赖
 - [ ] 权限变更与 `docs/需求文档.md` §2.3–§2.4 一致
-- [ ] 本轮协作日志已追加至 `.ai_history/logs/`
 - [ ] 未向 `sessions/` 写入协作记录
 
 ---
@@ -155,4 +147,5 @@ tests/                 # 集成测试
 
 | 日期 | 说明 |
 |------|------|
-| 2026-07-03 | 初版：三端规范统一、权限 v1.5、LLM 无限等待默认、协作日志强制 |
+| 2026-07-03 | 初版：三端规范统一、权限 v1.5、LLM 无限等待默认 |
+| 2026-07-04 | 协作日志改为可选归档；移除外部助手每 turn 强制写入 |

@@ -5,11 +5,10 @@
 
 ## 强制
 
-1. **协作日志**：每 turn 结束前追加 `.ai_history/logs/YYYYMMDD-session.jsonl` 与 `.md`（勿写 `sessions/`）。
-2. **自研核心**：Agent Loop、工具、权限、会话 — 禁止 Agent 框架。
-3. **权限**：写/编辑/Shell/删除需确认；读/检索自动执行。
-4. **LLM 超时**：默认 `timeout: 0` 无限等待；勿在 `Resolved()` 回填 120s。
-5. **Git**：未经用户明确要求不 commit/push。
+1. **自研核心**：Agent Loop、工具、权限、会话 — 禁止 Agent 框架。
+2. **权限**：写/编辑/Shell/删除需确认；读/检索自动执行。
+3. **LLM 超时**：默认 `timeout: 0` 无限等待；勿在 `Resolved()` 回填 120s。
+4. **Git**：未经用户明确要求不 commit/push。
 
 ## Go
 

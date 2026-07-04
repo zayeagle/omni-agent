@@ -12,7 +12,7 @@ od_skill: /od
 
 ## Stack & Layers
 
-- **Development workflow**: [OmniDev Kit](https://github.com/zayeagle/omnidev-kit) `/od` skill — Phase 0–5 state in `docs/omnidev-state/`；协作日志 `.ai_history/logs/`
+- **Development workflow**: [OmniDev Kit](https://github.com/zayeagle/omnidev-kit) `/od` skill — Phase 0–5 state in `docs/omnidev-state/`；可选归档 `.ai_history/logs/`
 - **Type**: Greenfield（从零构建 TUI 终端编码 Agent）
 - **Classification**: backend-only（无 Web 前端）
 - **Language**: Go 1.24.5
@@ -34,7 +34,7 @@ od_skill: /od
 
 - 需求文档 v1.0–v2.1；对标 Cursor Agent / Claude Code / Codex CLI
 - 四核心自研：Agent Loop、工具系统、权限、会话管理
-- **协作日志**：开发本项目时外部助手 turn 结束追加 `.ai_history/logs/YYYYMMDD-session.{jsonl,md}`（≠ 运行时 `sessions/`）
+- **协作归档**：`.ai_history/logs/` 可选，手维护 `/od` 代表性会话（≠ 运行时 `sessions/`）
 - **权限 (v1.3)**：读/检索自动；写/编/Shell/删除需 TUI 确认
 - **上下文 (v1.3)**：120K 窗口，≥95% 触发 LLM 摘要（`context.go`）
 - **Legacy Guard (v2.0)**：修改既有项目前四步理解；Greenfield 跳过

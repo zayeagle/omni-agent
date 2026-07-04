@@ -1,6 +1,6 @@
 # AI 协作日志 — `/od` 生命周期导航
 
-> **本目录** = 开发 omnidev-agent 时外部助手的协作记录（需求 §3.4）。  
+> **本目录** = 开发 omnidev-agent 时的 `/od` 生命周期归档（可选）。  
 > **≠** 程序运行时快照 → `.ai_history/sessions/`
 
 ---
@@ -34,7 +34,7 @@
 | 06-30 | 06-29 | 验收管道 · runlog · push e586f94 |
 | 07-01 | 06-30 | 验收迭代上限 · TUI 滚动 |
 | 07-03 | 07-01 | /od re 稳定性 · timeout=0 |
-| 07-04 | 07-03 | T43–T47 平台 · /od 文档闭环 · CI · 日志精简 |
+| 07-04 | 07-03 | T43–T47 平台运行时、意图识别优化 |
 
 ---
 
@@ -55,7 +55,7 @@
 ## 维护说明
 
 - **canonical**：`YYYYMMDD-session.jsonl`（含首行 `bridge` 衔接）
-- **人类阅读**：同名 `.md` 与 `DEV-MILESTONES.jsonl` 已与 jsonl 同步；新增 turn 时 jsonl/md **成对追加**
+- **人类阅读**：同名 `.md` 与 `DEV-MILESTONES.jsonl` 已与 jsonl 同步；需要时手维护 jsonl/md 成对更新
 - **开发工具**：[OmniDev Kit](https://github.com/zayeagle/omnidev-kit) `/od` skill；state 产出 → `docs/omnidev-state/`
 - 全量原文已移除；更早未精简内容可通过 **git log** 找回
 
