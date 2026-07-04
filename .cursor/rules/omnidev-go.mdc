@@ -11,7 +11,7 @@ alwaysApply: false
 - `internal/agent` — Loop、Dispatcher、Guard、Acceptance、Checkpoint；勿引入 TUI 依赖
 - `internal/tools` — 工具实现；`Level()` 对齐 `permissions` 包
 - `internal/llm` — Provider 抽象；`timeout<=0` 表示 HTTP 无超时
-- `internal/tui` — Bubbletea；通过 `tea.Msg` 与 agent 通信
+- `internal/tui` — 双后端（默认 tview；Bubbletea 为 legacy alt-screen）；通过 `tea.Msg` 与 agent 通信
 
 ## 修改时注意
 

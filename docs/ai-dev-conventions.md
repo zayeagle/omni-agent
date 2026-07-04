@@ -54,7 +54,7 @@
 3. 权限控制（分级确认与拒绝分支）
 4. 会话管理（上下文与持久化）
 
-**允许**第三方：LLM SDK、Bubbletea/Lipgloss、HTTP、测试库等。
+**允许**第三方：LLM SDK、tview/Bubbletea/Lipgloss、HTTP、测试库等。
 
 ### 4.2 禁止 Fork 式交付
 
@@ -88,7 +88,7 @@ internal/tools/        # 内置工具
 internal/llm/          # 多 Provider 抽象
 internal/permissions/  # 权限分级
 internal/session/      # 会话持久化
-internal/tui/          # Bubbletea UI
+internal/tui/          # 双后端 TUI（默认 tview；Bubbletea 为 legacy alt-screen）
 internal/config/       # 分层配置
 tests/                 # 集成测试
 ```
@@ -112,8 +112,8 @@ tests/                 # 集成测试
 
 ### 5.4 TUI
 
-- Agent 与 TUI 经 Bubbletea `Msg` 通道通信；勿在 `internal/agent` 中直接操作终端。
-- 权限弹窗、计划确认、Checkpoint 冲突在 `internal/tui` 处理。
+- Agent 与 TUI 经 `tea.Msg` 通道通信（驱动无关；默认 tview，Bubbletea 为备选）；勿在 `internal/agent` 中直接操作终端。
+- 权限弹窗、计划确认、Checkpoint 冲突在 `internal/tui` 处理；**Ctrl+T** 可在 tview ↔ Bubbletea 间热切换。
 
 ---
 

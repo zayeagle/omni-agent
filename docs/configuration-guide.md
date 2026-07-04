@@ -15,7 +15,7 @@ What you need on the machine where **omnidev-agent** runs (TUI or headless).
 | **Linux** | ✅ Recommended | ✅ | Native PTY; best-tested |
 | **macOS** | ✅ | ✅ | Same as Linux |
 | **Windows** | ✅ | ✅ | Use **Windows Terminal** or modern conhost; build/run via `scripts/install.ps1` or `bin/omnidev-agent.exe` |
-| **WSL** | ✅ | ✅ | Run the Linux binary inside WSL; do **not** use Bubbletea `WithInputTTY()` (breaks CJK IME) |
+| **WSL** | ✅ | ✅ | Run the Linux binary inside WSL; default **tview** driver (no Bubbletea `WithInputTTY()` needed) |
 
 Supported CPU architectures: **amd64**, **arm64** (see `make build-<os>-<arch>`).
 

@@ -24,3 +24,7 @@
 {"timestamp": "2026-07-04T16:05:00+08:00", "od_phase": "0", "phase_name": "Assessment", "role": "assistant", "content": "B.3 审计：README Developed with /od 节、docs/README.md、omnidev-state 合规自检表、evolution-log.jsonl、stash/、metrics Phase4、session-log 更新", "source": "cursor", "tool_calls": ["README.md", "docs/omnidev-state/README.md", "docs/README.md"]}
 {"timestamp": "2026-07-04T16:15:00+08:00", "od_phase": "5", "phase_name": "Deploy", "role": "user", "content": "推送所有修改到远程仓库", "source": "cursor"}
 {"timestamp": "2026-07-04T16:16:00+08:00", "od_phase": "5", "phase_name": "Deploy", "role": "assistant", "content": "commit 48825ec push origin/main 成功；41 files，/od 文档+日志精简+脚本清理", "source": "cursor", "tool_calls": ["git commit", "git push"]}
+{"timestamp": "2026-07-04T12:20:00+08:00", "role": "user", "content": "README 中这一部分没有更新", "source": "cursor"}
+{"timestamp": "2026-07-04T12:21:00+08:00", "role": "assistant", "content": "更新 README 第 6 行 intro：对齐 agent pipeline、headless、checkpoint、Skills/MCP 等当前能力", "source": "cursor", "tool_calls": ["Read README/需求文档", "Grep", "StrReplace README.md"]}
+{"timestamp": "2026-07-04T12:25:00+08:00", "role": "user", "content": "TUI 默认不是用的Bubbletea 了，深入分析代码，按照最新情况，更新相关文档", "source": "cursor"}
+{"timestamp": "2026-07-04T12:27:00+08:00", "role": "assistant", "content": "代码确认 DefaultBackend=tview；批量更新 README/规范/需求/blueprint 等 12 处文档，Bubbletea 标注为 legacy alt-screen", "source": "cursor", "tool_calls": ["Grep bubbletea/tview", "Read backend.go/run.go/config.go", "StrReplace 12 docs"]}

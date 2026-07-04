@@ -16,7 +16,7 @@
 
 ## 项目概述
 
-omnidev-agent — 从零实现最小可用 TUI 终端编码 Agent（Go 1.24.5 + Bubbletea）。
+omnidev-agent — 从零实现最小可用 TUI 终端编码 Agent（Go 1.24.5；默认 [tview](https://github.com/rivo/tview) TUI，可选 Bubbletea alt-screen）。
 
 ## 强制规则
 

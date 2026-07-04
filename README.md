@@ -3,7 +3,7 @@
 [![Go](https://img.shields.io/badge/Go-1.24+-00ADD8?logo=go)](https://go.dev/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-**omnidev-agent** is a terminal AI coding agent (Go + [Bubbletea](https://github.com/charmbracelet/bubbletea) TUI). It reads project context, calls an LLM, runs a tool chain (read/write files, search code, shell, and more), and prompts for approval before dangerous operations. Supports OpenAI, DeepSeek, Anthropic, and any OpenAI-compatible gateway.
+**omnidev-agent** is a terminal AI coding agent (Go + [tview](https://github.com/rivo/tview) TUI by default; legacy [Bubbletea](https://github.com/charmbracelet/bubbletea) alt-screen optional). It runs an agent pipeline — intent → assess → plan → parallel sub-agents → tool loop — in interactive TUI or headless mode (`-p`), with permission-gated writes/edits/shell/delete, checkpoint resume, and session snapshots. Supports OpenAI, DeepSeek, Anthropic, OpenAI-compatible gateways, plus Skills and MCP extensions.
 
 ---
 
@@ -26,7 +26,7 @@ This agent was built **end-to-end** using the [**OmniDev workflow skill**](https
 
 | Feature | Description |
 |---------|-------------|
-| **TUI** | Interactive terminal UI with task checklist, pipeline steps, and scrollable transcript |
+| **TUI** | [tview](https://github.com/rivo/tview) driver (default) with legacy Bubbletea alt-screen; **Ctrl+T** hot-swap; task checklist, pipeline steps, scrollable transcript |
 | **Headless mode** | `omnidev-agent -p "task"` for one-shot runs (CI / scripts) |
 | **Agent pipeline** | Intent → project assess → task plan → parallel sub-agents → tool loop |
 | **Multi-LLM** | OpenAI, DeepSeek, Anthropic, and OpenAI-compatible gateways |
@@ -72,6 +72,8 @@ omnidev-agent
 ```
 
 Enter a natural-language task, e.g. `Implement a snake game in deliverables/snake-game/`.
+
+Default TUI driver is **tview** (stable on WSL / Windows Terminal). Press **Ctrl+T** to switch to Bubbletea alt-screen (or back) without losing session state. Set `tui_backend` in config or `OMNIDEV_TUI_BACKEND` to pick a driver at startup.
 
 Common commands: `/help`, `/status`, `/model`, `/sessions`, `/clear`, `/yolo`, `quit`.
 
@@ -141,7 +143,7 @@ cmd/omnidev-agent/     Entry, TUI launcher, headless, CLI
 internal/agent/        Agent loop, classify, decompose, checkpoint, sub-agents
 internal/llm/          OpenAI / Anthropic providers, gateway adapters
 internal/tools/        Tool registry and implementations
-internal/tui/          Bubbletea UI
+internal/tui/          Dual-backend TUI (tview default, bubbletea legacy)
 internal/config/       Layered config loading
 internal/session/      Session store and export
 docs/                  Requirements and guides

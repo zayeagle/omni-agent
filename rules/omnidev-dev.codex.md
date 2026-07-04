@@ -13,7 +13,7 @@
 
 ## Go
 
-- 代码在 `internal/`；agent 层不依赖 bubbletea
+- 代码在 `internal/`；agent 层不依赖具体 TUI 驱动（默认 tview）
 - 改完运行 `go test ./...`
 - 最小 diff，遵循邻文件风格
 

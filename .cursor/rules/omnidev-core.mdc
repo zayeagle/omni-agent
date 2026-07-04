@@ -23,7 +23,7 @@ alwaysApply: true
 ## 开发红线
 
 - Agent Loop、工具系统、权限、会话管理 **必须自研** — 禁止 LangChain / LlamaIndex / AutoGen
-- LLM SDK、Bubbletea 可用
+- LLM SDK、tview/Bubbletea 可用
 - 权限：读/检索自动执行；**写/编辑/Shell/删除** 需 TUI 确认（`permissions.LevelDangerous`）
 - `timeout: 0` = LLM 无限等待（默认）；勿擅自改回 120s 硬编码
 

@@ -155,7 +155,7 @@ type ConfirmRequestMsg struct { Level Level; Description string; Reply chan<- bo
 type ErrorMsg struct { Error string; Retry int }
 ```
 
-通过 Bubbletea 的 `tea.Cmd`/`tea.Msg` 机制传递。Agent goroutine 通过 channel 发送消息，TUI 的 `Update()` 方法处理消息并重新渲染。
+通过 `tea.Cmd`/`tea.Msg` 消息协议传递（驱动无关：默认 tview 单帧渲染；Bubbletea 走 alt-screen 事件循环）。Agent goroutine 通过 channel 发送消息，TUI 的 `Update()` 方法处理消息并重新渲染。
 
 ---
 
@@ -633,9 +633,12 @@ omnidev-agent/
 │   │   ├── config.go         # Config 结构 + 默认值
 │   │   └── layers.go         # 分层加载合并
 │   ├── tui/
-│   │   ├── tui.go            # Bubbletea model
+│   │   ├── backend.go        # tview / bubbletea 驱动选择与 Ctrl+T 热切换
+│   │   ├── tui.go            # 共享 Model（tea.Msg 协议）
+│   │   ├── tview_run.go      # tview 默认驱动
+│   │   ├── bubble_run.go     # Bubbletea legacy alt-screen
 │   │   ├── update.go         # Update 方法
-│   │   ├── render.go         # View 方法
+│   │   ├── render.go         # View / 帧组装
 │   │   ├── styles.go         # Lipgloss 样式
 │   │   └── components/
 │   │       ├── titlebar.go

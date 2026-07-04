@@ -16,7 +16,7 @@ od_skill: /od
 - **Type**: Greenfield（从零构建 TUI 终端编码 Agent）
 - **Classification**: backend-only（无 Web 前端）
 - **Language**: Go 1.24.5
-- **TUI**: Bubbletea + Lipgloss；可选 tview 双后端（T40）
+- **TUI**: [tview](https://github.com/rivo/tview) 默认；可选 Bubbletea 双后端（Ctrl+T 热切换，T40）
 - **Entry**: `cmd/omnidev-agent/main.go`（TUI / headless `-p`）
 - **Internal**: agent, tools, llm, permissions, session, config, tui, memory, observability, skills, mcp, runlog, stream
 
@@ -24,7 +24,7 @@ od_skill: /od
 
 - **Storage**: 无数据库；会话 → `.ai_history/sessions/`；checkpoint → `.ai_history/checkpoints/`；记忆 → `./memory/`；审计 → `./audit/`
 - **LLM**: OpenAI / DeepSeek（Chat Completions）+ Anthropic（Messages API）
-- **Third-Party**: 禁止 LangChain 等 Agent 框架；LLM SDK + Bubbletea 可用
+- **Third-Party**: 禁止 LangChain 等 Agent 框架；LLM SDK + tview/Bubbletea 可用
 
 ## Stability Level
 
@@ -47,7 +47,7 @@ od_skill: /od
 
 ## Architecture Decisions
 
-- Agent ↔ TUI：Bubbletea Msg 异步；LLM Stream 逐 chunk 渲染
+- Agent ↔ TUI：`tea.Msg` 异步消息协议（tview 经 cmd pump 复用同一 Update 图；Bubbletea 走原生事件循环）；LLM Stream 逐 chunk 渲染
 - SubAgent：`subAgent=true` 跳过管道，max 4 并行，`sub_agent_timeout: 0` = 无墙钟上限
 - 安装：`scripts/install.ps1` → `%USERPROFILE%\.local\bin\`；全局配置 `~/.omnidev-agent/config.json`
 - CWD 相对运行时产物：`sessions/`、`checkpoints/`、`memory/`、`audit/`、`deliverables/`

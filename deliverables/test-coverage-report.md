@@ -115,7 +115,7 @@ go tool cover -func=deliverables/cover.out
 | `internal/agent/loop.go` | ~15.8% | 主循环体大、分支多，依赖 Mock LLM 集成测试间接覆盖 |
 | `cmd/omnidev-agent` | 0% | `main` / headless / TUI 启动未单测 |
 | `internal/mcp` | 5.8% | 需 mock 外部 MCP 服务 |
-| `internal/tui/update.go` 等 | 0% | Bubbletea Update 路径主要靠手工/TUI 测试 |
+| `internal/tui/update.go` 等 | 0% | TUI Update 路径（tview + Bubbletea 双后端）主要靠手工/TUI 测试 |
 
 ---
 
