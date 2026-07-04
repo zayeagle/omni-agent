@@ -1,26 +1,42 @@
 ---
 branch: main
-last_phase: 4
-last_task_group: A
-timestamp: 2026-06-27T14:30:00+08:00
+last_phase: 5
+last_task_group: G11
+timestamp: 2026-07-04T16:00:00+08:00
 complexity: L
-status: in_progress
-state_files: ["00-project-context.md", "01-blueprint.md", "02-plan.md"]
-active_feature: cursor-agent-parity
-active_group: D
-context_hot: ["02-plan Phase 4 T28/T30/T32 pending"]
+status: complete
+state_files:
+  - 00-project-context.md
+  - 01-blueprint.md
+  - 02-plan.md
+  - 03-progress.md
+  - 04-design.md
+  - 05-test-plan.md
+  - 05-test-report.md
+  - 06-release-notes.md
+active_feature: —
+context_hot: ["/od 文档体系完整性审计", "README omnidev-kit 链接"]
+od_workflow: https://github.com/zayeagle/omnidev-kit
 ---
 
 ## 会话目标
-/od re — 缺口分析 + Phase 4 实现（对标 Cursor Agent）
+
+按 `/od` B.3 深入检查文档体系完整性；README 说明本项目采用 OmniDev skill 完成 0→1 开发。
 
 ## 关键决策
-- Phase 4 核心已实现：T21–T27, T29, T31
-- 延后：T23 计划确认、T28 日志路径、T30 截图、T32 rg
+
+- 文档索引：`docs/README.md` + 增强 `docs/omnidev-state/README.md` 合规自检表
+- 补齐 `evolution-log.jsonl`、`stash/`（B.3 横切文件）
+- `metrics.json` 补 Phase 4 `phase_complete` 事件
+- README 新增 **Developed with OmniDev (`/od`)** 节，链接 [omnidev-kit](https://github.com/zayeagle/omnidev-kit)
 
 ## 执行进度
-- T21–T27, T29, T31: ✅
-- T23, T28, T30, T32: ⏳ 待续
+
+- Phase 0–5 state 文件：✅ 齐全
+- `/od` Handoff Checklist（02-plan）：✅ 全部勾选
+- 协作日志链 + OD-LIFECYCLE：✅
+- 文档审计与 README：✅
 
 ## 恢复指引
-优先 T28（日志路径需用户确认）或 T30（deliverables 截图）。
+
+0→1 闭环完成。新功能：04 → 05-test-plan → 02-plan 增 Task → Phase 3 开发 → 更新 03-progress。

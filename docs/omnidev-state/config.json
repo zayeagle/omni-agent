@@ -1,0 +1,8 @@
+{
+  "interactive_mode": true,
+  "ask_mode_after_od": true,
+  "auto_checkpoint": false,
+  "confirmation_level": "reduced",
+  "sub_agents": "auto",
+  "platform": "cursor"
+}

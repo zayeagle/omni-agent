@@ -528,9 +528,6 @@ Omit `mcp_servers` or set `"disabled": true` per server.
 # Log LLM request/response (sensitive — do not leave on in production)
 export OMNIDEV_LLM_DEBUG=1
 omnidev-agent -p "hello"
-
-# Generate curl payload matching agent requests
-go run scripts/gen-agent-request.go
 ```
 
 If concurrent gateway requests fail, reduce parallelism:

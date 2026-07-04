@@ -1,0 +1,4 @@
+{"ts":"2026-06-26T10:00:00+08:00","type":"phase_insight","phase":"0","insight":"Greenfield Go TUI Agent：Agent Loop/工具/权限/会话四核心必须自研，LLM SDK 与 Bubbletea 可用","file":"00-project-context.md"}
+{"ts":"2026-06-26T14:00:00+08:00","type":"phase_insight","phase":"1","insight":"八域架构 + 权限 v1.3 + 120K 上下文摘要；SubAgent 并行 max 4","file":"01-blueprint.md"}
+{"ts":"2026-07-04T12:00:00+08:00","type":"phase_insight","phase":"3","insight":"Pipeline 阶段解耦 + taskqueue WAL + observability audit JSONL 为平台运行时基线","file":"03-progress.md"}
+{"ts":"2026-07-04T12:15:00+08:00","type":"phase_insight","phase":"5","insight":"State 文件 + 精简协作日志双轨；不用 HTML CHANGE_LOG，追溯走 git + session-log","file":"session-log.md"}

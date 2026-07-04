@@ -7,6 +7,21 @@
 
 ---
 
+## Developed with OmniDev (`/od`)
+
+This agent was built **end-to-end** using the [**OmniDev workflow skill**](https://github.com/zayeagle/omnidev-kit) — trigger with the `/od` prefix in Cursor, Claude Code, or Codex. The skill enforces a Phase 0→5 lifecycle: **Assessment → Blueprint → Design & Plan → Development → Testing → Deploy**, with state persisted under `docs/omnidev-state/`.
+
+| Resource | Description |
+|----------|-------------|
+| [**omnidev-kit**](https://github.com/zayeagle/omnidev-kit) | OmniDev skill (`skills/od/SKILL.md`), engine rules, install/update (`/od up`) |
+| [`docs/omnidev-state/`](docs/omnidev-state/README.md) | Phase 0–5 state: blueprint, plan, design, progress, test plan/report, release notes |
+| [`.ai_history/logs/`](.ai_history/logs/README.md) | Curated AI collaboration logs (2026-06-26 → 2026-07-04, `/od` lifecycle) |
+| [`OD-LIFECYCLE.jsonl`](.ai_history/logs/OD-LIFECYCLE.jsonl) | Phase checkpoint index (14 entries) |
+
+**0→1 snapshot**: 47 tasks (T1–T47), P2 MVP through P7 platform runtime; all complete per [`03-progress.md`](docs/omnidev-state/main/03-progress.md). Latest commit baseline: `9ecdc08`.
+
+---
+
 ## Features
 
 | Feature | Description |
@@ -110,8 +125,12 @@ See [docs/configuration-guide.md](docs/configuration-guide.md) for the full refe
 
 | Document | Description |
 |----------|-------------|
+| [Documentation Index](docs/README.md) | All docs + `/od` lifecycle entry |
+| [OmniDev State (`/od` Phase 0–5)](docs/omnidev-state/README.md) | Blueprint, plan, progress, test, release — how this agent was built |
+| [OmniDev Kit](https://github.com/zayeagle/omnidev-kit) | Workflow skill & rules repository |
 | [Configuration & Usage Guide](docs/configuration-guide.md) | Full config, providers, tools, permissions, skills, MCP |
 | [Requirements Spec](docs/需求文档.md) | Product requirements (Chinese) |
+| [AI Dev Conventions](docs/ai-dev-conventions.md) | Rules for external coding assistants |
 
 ---
 
