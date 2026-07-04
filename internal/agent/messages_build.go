@@ -21,6 +21,7 @@ func (a *Agent) buildMessages() []llm.Message {
 		minKeep = defaultContextMinKeep
 	}
 	if a.ctxMgr != nil && len(entries) > minKeep && a.ctxMgr.ShouldSummarize(entries) {
+		a.recordMemoryPreCompaction(entries, minKeep)
 		compacted, err := a.ctxMgr.Compact(entries, minKeep)
 		if err == nil && len(compacted) > 0 && len(compacted) < len(entries) {
 			entries = compacted
@@ -76,10 +77,29 @@ func (a *Agent) buildStaticSystem() string {
 // buildSessionContextTail holds per-turn dynamic hints at the END of the message list
 // so provider prefix-cache can reuse the static system + full history.
 func (a *Agent) buildSessionContextTail(entries []session.Entry) string {
+	var parts []string
 	if a.subAgent && a.sharedCtx != nil {
-		return strings.TrimSpace(a.sharedCtx.SubAgentSystemAddendum(a.activeSubtaskID))
+		if s := strings.TrimSpace(a.sharedCtx.SubAgentSystemAddendum(a.activeSubtaskID)); s != "" {
+			parts = append(parts, s)
+		}
+	} else if s := strings.TrimSpace(exploredFilesAddendum(entries)); s != "" {
+		parts = append(parts, s)
 	}
-	return strings.TrimSpace(exploredFilesAddendum(entries))
+	if query := lastUserContent(entries); query != "" {
+		if mem := a.recallMemoryBlock(query); mem != "" {
+			parts = append(parts, mem)
+		}
+	}
+	return strings.Join(parts, "\n\n")
+}
+
+func lastUserContent(entries []session.Entry) string {
+	for i := len(entries) - 1; i >= 0; i-- {
+		if entries[i].Role == "user" {
+			return strings.TrimSpace(entries[i].Content)
+		}
+	}
+	return ""
 }
 
 func (a *Agent) historyMessages(entries []session.Entry) []llm.Message {

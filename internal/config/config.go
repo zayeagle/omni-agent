@@ -59,6 +59,12 @@ type Config struct {
 	MCPServers map[string]mcp.ServerConfig `json:"mcp_servers"`
 	// TUI driver: tview (default) | bubbletea — env OMNIDEV_TUI_BACKEND overrides
 	TUIBackend string `json:"tui_backend"`
+	// Platform enhancements (memory, observability, durable task queue)
+	MemoryEnabledFlag         *bool  `json:"memory_enabled,omitempty"`
+	MemoryDir                 string `json:"memory_dir,omitempty"`
+	ObservabilityEnabledFlag  *bool  `json:"observability_enabled,omitempty"`
+	AuditDir                  string `json:"audit_dir,omitempty"`
+	TaskQueueEnabledFlag      *bool  `json:"task_queue_enabled,omitempty"`
 }
 
 // Load is the legacy entry point used by tests and simple setups.

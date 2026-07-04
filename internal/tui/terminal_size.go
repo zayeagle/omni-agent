@@ -2,9 +2,7 @@ package tui
 
 import (
 	"os"
-	"os/exec"
 	"strconv"
-	"strings"
 
 	"github.com/charmbracelet/x/term"
 )
@@ -37,24 +35,6 @@ func queryTTYSize() (width, height int, ok bool) {
 	return w, h, true
 }
 
-// querySttySize reads rows/cols via stty when GetSize matches an over-reported value.
-func querySttySize() (width, height int, ok bool) {
-	out, err := exec.Command("stty", "size").Output()
-	if err != nil {
-		return 0, 0, false
-	}
-	parts := strings.Fields(strings.TrimSpace(string(out)))
-	if len(parts) != 2 {
-		return 0, 0, false
-	}
-	h, err1 := strconv.Atoi(parts[0])
-	w, err2 := strconv.Atoi(parts[1])
-	if err1 != nil || err2 != nil || w < 1 || h < 1 {
-		return 0, 0, false
-	}
-	return w, h, true
-}
-
 func inIntegratedTerminal() bool {
 	switch os.Getenv("TERM_PROGRAM") {
 	case "vscode", "Tabby", "Hyper":
@@ -75,11 +55,6 @@ func inWSL() bool {
 		return true
 	}
 	return isWSLKernel()
-}
-
-func isWSLKernel() bool {
-	b, err := os.ReadFile("/proc/sys/kernel/osrelease")
-	return err == nil && strings.Contains(strings.ToLower(string(b)), "microsoft")
 }
 
 // integratedTerminalAdjust is now a no-op. Bubble Tea's reported size already

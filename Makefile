@@ -26,7 +26,7 @@ GOARCHES := amd64 arm64
 EXT_windows := .exe
 
 .PHONY: all build rebuild run test vet clean install install-binary uninstall deploy help config config-local
-.PHONY: build-all fmt lint bump-patch bump-minor bump-major publish
+.PHONY: build-all verify-build-all fmt lint bump-patch bump-minor bump-major publish
 .PHONY: $(foreach os,$(GOOSES),$(foreach arch,$(GOARCHES),build-$(os)-$(arch)))
 
 # ── Default ─────────────────────────────────────────────────────────────────
@@ -65,10 +65,11 @@ publish: bump-patch
 
 # ── Cross-compile: single target ───────────────────────────────────────────
 # Usage: make build-linux-amd64, make build-darwin-arm64, make build-windows-amd64, etc.
+# Cross-compile with pure Go (no CGO) for portable linux/darwin/windows binaries.
 define build_rule
 build-$(1)-$(2):
 	@mkdir -p $(BIN_DIR)
-	GOOS=$(1) GOARCH=$(2) $(GO) build $(GO_LDFLAGS) \
+	GOOS=$(1) GOARCH=$(2) CGO_ENABLED=0 $(GO) build $(GO_LDFLAGS) \
 		-o $(BIN_DIR)/omnidev-agent-$(1)-$(2)$$(EXT_$(1)) $(SRC)
 	@echo "✔ Built: $(BIN_DIR)/omnidev-agent-$(1)-$(2)$$(EXT_$(1)) (v$(VERSION))"
 endef
@@ -83,8 +84,12 @@ build-all:
 	@$(MAKE) build-windows-amd64
 	@$(MAKE) build-windows-arm64
 	@echo ""
-	@echo "── All platforms ──"
-	@ls -lh $(BIN_DIR)/
+	@echo "── All platforms (linux/darwin/windows × amd64/arm64) ──"
+	@ls -lh $(BIN_DIR)/omnidev-agent-* 2>/dev/null || ls -lh $(BIN_DIR)/
+
+# Compile all matrix targets without running tests (CI / release smoke).
+verify-build-all: build-all
+	@echo "✔ Cross-compile matrix OK"
 
 # ── Code quality ───────────────────────────────────────────────────────────
 fmt:
@@ -194,7 +199,10 @@ help:
 	@echo ""
 	@echo "  make                        vet + build + test"
 	@echo "  make build                  编译当前平台二进制"
-	@echo "  make build-all              交叉编译全部 6 个平台"
+	@echo "  make build-all              Cross-build 6 targets (linux/darwin/windows × amd64/arm64)"
+	@echo "  make verify-build-all       build-all smoke check"
+	@echo "  build/build.sh              Same matrix (bash; --native for host only)"
+	@echo "  build/build.ps1 -All        Same matrix (PowerShell on Windows)"
 	@echo "  make build-linux-amd64      单平台编译 (linux|darwin|windows × amd64|arm64)"
 	@echo "  make run                    编译并运行"
 	@echo "  make test                   运行测试"

@@ -8,20 +8,20 @@ import (
 
 func (m *model) tviewScrollableSuffix(ex scrollExtras) []string {
 	if len(ex.tviewCompletionBody) > 0 {
-		var suffix []string
-		suffix = append(suffix, ex.suffixTasks...)
-		suffix = append(suffix, ex.tviewCompletionBody...)
-		return suffix
-	}
-	if len(ex.suffixTasks) > 0 {
-		return append([]string(nil), ex.suffixTasks...)
+		return append([]string(nil), ex.tviewCompletionBody...)
 	}
 	return nil
 }
 
 // tviewFullScrollSuffix is the entire completion tail (body + pin) for unified scroll when pin budget is exceeded.
 func (m *model) tviewFullScrollSuffix(ex scrollExtras) []string {
-	suffix := m.tviewScrollableSuffix(ex)
+	var suffix []string
+	if len(ex.suffixTasks) > 0 {
+		suffix = append(suffix, ex.suffixTasks...)
+	}
+	if len(ex.tviewCompletionBody) > 0 {
+		suffix = append(suffix, ex.tviewCompletionBody...)
+	}
 	if len(ex.tviewCompletionPin) > 0 {
 		suffix = append(suffix, ex.tviewCompletionPin...)
 	}
@@ -29,10 +29,14 @@ func (m *model) tviewFullScrollSuffix(ex scrollExtras) []string {
 }
 
 func (m *model) tviewPinnedTail(ex scrollExtras) []string {
-	if len(ex.tviewCompletionPin) > 0 {
-		return ex.tviewCompletionPin
+	var tail []string
+	if len(ex.suffixTasks) > 0 {
+		tail = append(tail, ex.suffixTasks...)
 	}
-	return append([]string(nil), ex.suffixTasks...)
+	if len(ex.tviewCompletionPin) > 0 {
+		tail = append(tail, ex.tviewCompletionPin...)
+	}
+	return tail
 }
 
 func (m *model) tviewPinnedTailFlat(ex scrollExtras) []string {
@@ -45,12 +49,11 @@ func (m *model) tviewPinnedTailRows(ex scrollExtras) int {
 
 func (m *model) conversationScrollExtras(ex scrollExtras) scrollExtras {
 	ex.tviewCompletionPin = nil
-	if len(ex.tviewCompletionBody) > 0 {
-		return ex
-	}
-	ex.suffix = nil
 	ex.suffixTasks = nil
-	ex.tviewCompletionBody = nil
+	ex.suffix = nil
+	if len(ex.tviewCompletionBody) == 0 {
+		ex.tviewCompletionBody = nil
+	}
 	return ex
 }
 

@@ -13,6 +13,7 @@ import (
 	"github.com/zayeagle/omnidev-agent/internal/agent"
 	"github.com/zayeagle/omnidev-agent/internal/config"
 	"github.com/zayeagle/omnidev-agent/internal/llm"
+	"github.com/zayeagle/omnidev-agent/internal/memory"
 	"github.com/zayeagle/omnidev-agent/internal/mcp"
 	"github.com/zayeagle/omnidev-agent/internal/permissions"
 	"github.com/zayeagle/omnidev-agent/internal/runlog"
@@ -84,6 +85,22 @@ func main() {
 	cpStore := agent.NewCheckpointStore(".ai_history/checkpoints/")
 
 	a := agent.New(provider, permChecker, toolbox, sess)
+	if mem, err := cfg.NewMemoryManager(memory.DefaultProjectRoot("")); err != nil {
+		fmt.Fprintf(os.Stderr, "memory: %v\n", err)
+	} else {
+		a.SetMemory(mem)
+	}
+	if obs, err := cfg.NewObserver(sess.ID); err != nil {
+		fmt.Fprintf(os.Stderr, "observability: %v\n", err)
+	} else {
+		a.SetObserver(obs)
+	}
+	if cfg.TaskQueueEnabled() {
+		q := agent.NewTaskQueueStore(cfg.CheckpointDirOrDefault())
+		_ = q.Load()
+		a.SetTaskQueue(q)
+	}
+	a.SetPipelineRunner(agent.NewDefaultPipelineRunner())
 	if runLog, err := runlog.OpenProcess(); err != nil {
 		fmt.Fprintf(os.Stderr, "run log: %v\n", err)
 	} else {

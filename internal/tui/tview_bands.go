@@ -98,10 +98,7 @@ func (m *model) computeTViewBandLayout() tviewBandLayout {
 }
 
 func (m *model) tviewScrollSuffix(ex scrollExtras) []string {
-	if suffix := m.tviewScrollableSuffix(ex); len(suffix) > 0 {
-		return suffix
-	}
-	return append([]string(nil), ex.suffixTasks...)
+	return m.tviewScrollableSuffix(ex)
 }
 
 func (m *model) tviewFooterPlainText(w, scrollH int, hint string) string {

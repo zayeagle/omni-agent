@@ -113,6 +113,15 @@ func (d *TaskDispatcher) SetCheckpointStore(cs *CheckpointStore) {
 func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh chan<- tea.Msg) (DispatchOutcome, error) {
 	// Check for existing checkpoint (resume scenario)
 	cp, _ := d.checkpointLoad()
+	if cp != nil && cp.Phase != CheckpointDone {
+		orig := strings.TrimSpace(cp.Instruction)
+		if looksLikeSimpleChat(instruction) || isConversationalIntent(instruction) ||
+			(orig != "" && isTopicShift(orig, instruction)) {
+			d.agent.logRun("dispatch", "checkpoint cleared: unrelated message (chat/topic shift)")
+			d.checkpointClear()
+			cp = nil
+		}
+	}
 	if cp != nil {
 		d.agent.repairCheckpoint(cp, instruction)
 		if len(cp.Tasks) > 0 {
@@ -222,6 +231,7 @@ func (d *TaskDispatcher) Dispatch(ctx context.Context, instruction string, msgCh
 		AcceptancePlan: acceptancePlan,
 	}
 	d.checkpointSave(cp)
+	d.agent.initTaskQueue(newQueueJobID(instruction), tasks)
 
 	msgCh <- TaskPlanMsg{Tasks: tasksToPlanItems(tasks)}
 	d.agent.logRun("dispatch", "fresh plan: %d tasks (impl=%d)", len(tasks), len(implementationTasks(tasks)))
@@ -579,6 +589,7 @@ func (d *TaskDispatcher) dispatchWithCheckpoint(ctx context.Context, instruction
 
 	d.agent.repairCheckpoint(cp, instruction)
 	d.checkpointSave(cp)
+	d.agent.syncTaskQueueFromCheckpoint(instruction, cp.Tasks, cp.CompletedTaskIDs())
 
 	if cp.AcceptanceIncomplete && len(cp.CriteriaStatus) > 0 {
 		gap := formatAcceptanceGaps(cp.CriteriaStatus, true, "")
@@ -687,6 +698,7 @@ func (d *TaskDispatcher) executeTasks(ctx context.Context, allTasks []Task, comp
 					res := TaskResult{TaskID: t.ID, Skipped: true, Error: reason}
 					results = append(results, res)
 					d.appendCheckpointResult(t.ID, res)
+					d.agent.markTaskQueue(t.ID, TaskQueueSkipped, reason)
 					d.agent.logRun("subtask", "skipped id=%s reason=%s", t.ID, reason)
 					msgCh <- SubtaskMsg{TaskID: t.ID, Status: "skipped", Label: reason}
 					progress = true
@@ -784,13 +796,26 @@ func formatSubAgentTimeoutError(err error, budget time.Duration) string {
 }
 
 // runSubAgent creates a lightweight sub-agent that executes a single task.
-func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<- tea.Msg) TaskResult {
+func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<- tea.Msg) (result TaskResult) {
 	if IsVerificationTask(task) {
-		return d.runVerificationTask(ctx, task, msgCh)
+		result = d.runVerificationTask(ctx, task, msgCh)
+		return result
 	}
+
+	defer func() {
+		switch {
+		case result.Skipped:
+			d.agent.markTaskQueue(task.ID, TaskQueueSkipped, result.Error)
+		case result.Success:
+			d.agent.markTaskQueue(task.ID, TaskQueueDone, "")
+		default:
+			d.agent.markTaskQueue(task.ID, TaskQueueFailed, result.Error)
+		}
+	}()
 
 	msgCh <- SubtaskMsg{TaskID: task.ID, Status: "running", Label: task.Description}
 	d.agent.logRun("subtask", "start id=%s desc=%q", task.ID, truncateForDigest(task.Description, 80))
+	d.agent.markTaskQueue(task.ID, TaskQueueRunning, "")
 
 	taskDesc := task.Description
 	if d.agent.sharedCtx != nil {
@@ -864,7 +889,7 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 		turns, toolOK, toolFail := subAgent.LoopStats()
 		limitHit := subAgent.iterationLimitHit
 
-		result := TaskResult{TaskID: task.ID}
+		result = TaskResult{TaskID: task.ID}
 		if err != nil {
 			result.Success = false
 			result.Error = formatSubAgentTimeoutError(err, scaledTimeout)
@@ -924,10 +949,10 @@ func (d *TaskDispatcher) runSubAgent(ctx context.Context, task Task, msgCh chan<
 		return result
 	}
 
-	return lastResult
+	result = lastResult
+	return result
 }
 
-// mergeResults injects sub-task results, audits evidence, runs final acceptance, and signals outcome.
 func (d *TaskDispatcher) mergeResults(ctx context.Context, instruction string, cp *Checkpoint, msgCh chan<- tea.Msg) DispatchOutcome {
 	results := cp.Results
 	d.logSubTaskResults(results)
@@ -1135,6 +1160,7 @@ func (d *TaskDispatcher) checkpointClear() {
 	}
 	if d.agent != nil {
 		d.agent.clearCheckpointSnap()
+		d.agent.clearTaskQueue()
 	}
 }
 

@@ -53,128 +53,69 @@ func (a *Agent) RunLoop(ctx context.Context, instruction string, msgCh chan<- te
 		return a.standardLoop(ctx, msgCh, true)
 	}
 
-	// ── PIPELINE (parent agent only) ──
-
-	// 2. LLM Classification: is this simple chat or code modification?
-	intent := a.classifyIntent(ctx, instruction, msgCh)
-
-	if intent == IntentChat {
-		msgCh <- StreamChunkMsg{
-			Content: "Conversation mode — responding directly.",
-			Done:    true,
-		}
-		return a.standardLoop(ctx, msgCh, false)
-	}
-
-	// 3. Project Assessment (code modification confirmed)
-	msgCh <- StreamChunkMsg{
-		Content: "Code modification mode — assessing project...",
-		Done:    true,
-	}
-
-	if a.guard != nil {
-		pt := a.guard.ProjectType()
-		switch pt {
-		case ProjectLegacy:
-			if IsNewProjectRequest(instruction) {
-				a.setupProjectWorkspace(ctx, instruction, msgCh,
-					"Standalone project workspace: %s (all new code goes here)")
-			} else if a.shouldReuseProjectWorkspace(instruction) {
-				msgCh <- StreamChunkMsg{
-					Content: fmt.Sprintf("Reusing project workspace: %s", a.outputDir),
-					Done:    true,
-				}
-			} else {
-				// Legacy project: understand before touching anything
-				msgCh <- StreamChunkMsg{
-					Content: "Legacy project detected. Learning project structure before making changes...",
-					Done:    true,
-				}
-				a.guard.SetMsgCh(msgCh)
-				a.setState(StateExecuting)
-				msgCh <- AgentStateMsg{State: StateExecuting}
-				emitActivity(msgCh, "Working · scanning project…")
-				a.guard.RunScan(ctx)
-			}
-
-		case ProjectGreenfield:
-			msgCh <- StreamChunkMsg{
-				Content: "New project detected. Creating workspace...",
-				Done:    true,
-			}
-			a.setupProjectWorkspace(ctx, instruction, msgCh, "Project workspace ready: %s")
-		}
-	}
-
-	// 4. Acceptance criteria (structured checklist for completion gate)
-	plan := a.ensureAcceptancePlan(ctx, instruction)
-	a.session.AddWithState("system", formatAcceptancePlanSystem(plan), StateThinking.String(), 0)
-
-	// 5. Requirements analysis (optional LLM — off by default to save tokens)
-	if a.pipelineOpts.UseLLMRequirements {
-		if analysis := a.analyzeRequirements(ctx, instruction); analysis != "" {
-			msgCh <- StreamChunkMsg{Content: analysis, Done: true}
-			a.session.AddWithState("system", analysis, StateThinking.String(), 0)
-		}
-	}
-
-	// 6. LLM Decomposition + parallel dispatch (all code_mod paths)
-	if a.dispatcher != nil {
-		outcome, err := a.dispatcher.Dispatch(ctx, instruction, msgCh)
-		if err != nil {
-			a.logRun("dispatch", "outcome=%s err=%v — falling back to standard loop", outcome, err)
-			msgCh <- StreamChunkMsg{
-				Content: fmt.Sprintf("Task planning failed (%v), falling back to sequential execution.", err),
-				Done:    true,
-			}
-		} else {
-			a.logRun("dispatch", "outcome=%s", outcome)
-		}
-		switch outcome {
-		case OutcomeSuccess:
-			if a.store != nil {
-				a.store.SaveActive(a.session)
-			}
-			return nil
-		case OutcomeFailed:
-			if a.store != nil {
-				a.store.SaveActive(a.session)
-			}
-			return nil
-		case OutcomeCancelled:
-			if a.store != nil {
-				a.store.SaveActive(a.session)
-			}
-			return nil
-		}
-	}
-
-	// 7. Fallback: main agent loop
-	if err := a.standardLoop(ctx, msgCh, true); err != nil {
-		return err
-	}
-	return nil
+	return a.runParentPipeline(ctx, instruction, msgCh)
 }
 
 // classifyIntent uses the 3-layer funnel: rules → context → LLM (only if needed).
-// This minimizes unnecessary LLM calls for clear-cut inputs.
 func (a *Agent) classifyIntent(ctx context.Context, instruction string, msgCh chan<- tea.Msg) IntentClass {
 	if commands.IsBuiltin(instruction) {
 		return IntentChat
 	}
 
-	// Layer 1+2: Rule-based + context-aware classification (no LLM cost)
+	if isConversationalIntent(instruction) {
+		return IntentChat
+	}
+
 	result := a.ClassifyWithFunnel(instruction)
-	if result.Confidence >= confidenceHigh {
-		return result.Intent
+	if result.Intent == IntentChat && result.Confidence >= confidenceMedium {
+		return IntentChat
+	}
+	if result.Intent == IntentCodeMod && result.Confidence >= confidenceHigh {
+		return IntentCodeMod
 	}
 
-	// Layer 3: LLM classification (only when funnel is inconclusive)
-	if a.classifier != nil && a.pipelineOpts.UseLLMClassifier && result.Confidence < confidenceMedium {
-		return a.classifier.Classify(ctx, instruction)
+	needLLM := a.classifier != nil && (a.pipelineOpts.UseLLMClassifier ||
+		hasConflictingIntentSignals(instruction) ||
+		result.Confidence < confidenceMedium)
+
+	if needLLM {
+		hint := a.intentSessionHint()
+		got := a.classifier.ClassifyWithHint(ctx, instruction, hint)
+		a.logRun("classify", "funnel=%s conf=%.2f reason=%q → llm=%s", result.Intent, result.Confidence, result.Reason, got)
+		return got
 	}
 
+	if hasConflictingIntentSignals(instruction) {
+		return IntentChat
+	}
 	return result.Intent
+}
+
+func (a *Agent) intentSessionHint() string {
+	var b strings.Builder
+	if dir := strings.TrimSpace(a.outputDir); dir != "" {
+		b.WriteString("Active project: ")
+		b.WriteString(dir)
+		b.WriteString("\n")
+	}
+	for _, e := range a.session.EntriesCopy() {
+		if e.Role != "user" {
+			continue
+		}
+		line := strings.TrimSpace(e.Content)
+		if line == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString("Prior user: ")
+		if len([]rune(line)) > 120 {
+			line = string([]rune(line)[:120]) + "…"
+		}
+		b.WriteString(line)
+	}
+	return b.String()
 }
 
 // assessProjectLayout decides minimal vs DDD structure for a new workspace.
@@ -721,6 +662,12 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			if result.Success {
 				a.logRun("tool", "%s ok %s", tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments))
 				turnLog.addTool(tc.Name, SummarizeToolArgsForLog(tc.Name, tc.Arguments), true)
+				a.auditToolCall(tc.Name, "ok", SummarizeToolArgsForLog(tc.Name, tc.Arguments))
+				if tc.Name == "write_file" || tc.Name == "edit_file" {
+					if p := strings.TrimSpace(fmt.Sprint(tc.Arguments["path"])); p != "" {
+						a.recordMemoryFileChange(p, tc.Name)
+					}
+				}
 				if tc.Name == "write_file" {
 					path := writeGuardStringArg(tc.Arguments, "path")
 					content := writeGuardStringArg(tc.Arguments, "content")
@@ -729,6 +676,7 @@ func (a *Agent) agentLoop(ctx context.Context, msgCh chan<- tea.Msg, includeTool
 			} else {
 				a.logToolFailure("tool", tc.Name, tc.Arguments, result.Error)
 				turnLog.addTool(tc.Name, summarizeToolErrorForTurnLog(result.Error), false)
+				a.auditToolCall(tc.Name, "fail", summarizeToolErrorForTurnLog(result.Error))
 			}
 
 			tcEntry := session.ToolCallEntry{

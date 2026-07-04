@@ -26,12 +26,15 @@ func TestScrollExtras_RunningTasksNoCompletionTail(t *testing.T) {
 	if len(ex.tviewCompletionPin) > 0 || len(ex.tviewCompletionBody) > 0 {
 		t.Fatalf("running tasks must not render completion tail: body=%q pin=%q", ex.tviewCompletionBody, ex.tviewCompletionPin)
 	}
-	joined := strings.Join(m.tviewScrollSuffix(ex), "\n")
+	joined := strings.Join(m.tviewPinnedTail(ex), "\n")
 	if strings.Contains(joined, "Task completed") {
 		t.Fatalf("must not show completion during task run:\n%s", joined)
 	}
 	if !strings.Contains(joined, "To-dos") {
-		t.Fatalf("task panel should remain:\n%s", joined)
+		t.Fatalf("task panel should remain pinned:\n%s", joined)
+	}
+	if len(m.tviewScrollSuffix(ex)) > 0 {
+		t.Fatalf("running tasks must not be in scroll suffix:\n%s", m.tviewScrollSuffix(ex))
 	}
 }
 
@@ -103,4 +106,62 @@ func TestShouldShowCompletionPanel_NotDuringActiveTasks(t *testing.T) {
 	if tn.ShouldShowCompletionPanel() {
 		t.Fatal("active tasks alone must not open completion panel")
 	}
+}
+
+func TestBuildTViewContentBand_NoDuplicateTodosOnError(t *testing.T) {
+	setActiveBackend(BackendTView)
+	m := &model{
+		width: 100, height: 30,
+		turns: components.NewTurnList(8),
+		input: components.NewInputLine(),
+	}
+	turn := m.turns.AddTurn(1, "continue previous")
+	turn.SetTasks([]*components.TaskEntry{
+		{ID: "1", Description: "Finish snake", Status: components.StatusRunning},
+		{ID: "2", Description: "verify", Status: components.StatusPending},
+	})
+	turn.MarkError("LLM error: openai 400")
+
+	layout := m.computeTViewBandLayout()
+	band := m.buildTViewContentBand(layout.scrollH, m.layoutWidth())
+	plain := stripTViewTags(strings.Join(band, "\n"))
+	if strings.Count(plain, "To-dos") != 1 {
+		t.Fatalf("expected exactly one To-dos block, got:\n%s", plain)
+	}
+}
+
+func TestBuildTViewContentBand_TasksPinnedAfterCompletionWhenScrolled(t *testing.T) {
+	setActiveBackend(BackendTView)
+	m := &model{
+		width: 100, height: 28,
+		turns: components.NewTurnList(8),
+		input: components.NewInputLine(),
+	}
+	turn := m.turns.AddTurn(1, "calculator")
+	for i := 0; i < 40; i++ {
+		turn.AddStatusLine("log " + strings.Repeat("x", 50))
+	}
+	turn.SetTasks([]*components.TaskEntry{
+		{ID: "1", Description: "implement calculator", Status: components.StatusRunning},
+		{ID: "2", Description: "verify build", Status: components.StatusPending},
+	})
+	turn.SetCompletionReport("", "E:\\temp-agent\\deliverables\\calculator", "Action required checklist", false, 0, 0, true, "iteration limit reached")
+	turn.MarkError("iteration limit reached")
+
+	layout := m.computeTViewBandLayout()
+	ex := m.scrollExtras()
+	navEx := m.scrollExtrasForNavigation(layout.scrollH)
+	m.turns.ScrollUp(50, m.scrollViewportHeightForNavigation(), navEx.prefix, m.tviewScrollSuffix(navEx))
+
+	band := m.buildTViewContentBand(layout.scrollH, m.layoutWidth())
+	plain := stripTViewTags(strings.Join(band, "\n"))
+	if strings.Count(plain, "To-dos") != 1 {
+		t.Fatalf("expected one To-dos block after scroll, got:\n%s", plain)
+	}
+	for _, want := range []string{"To-dos", "implement calculator", "Project location", "calculator"} {
+		if !strings.Contains(plain, want) {
+			t.Fatalf("missing %q after scroll:\n%s", want, plain)
+		}
+	}
+	_ = ex
 }

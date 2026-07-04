@@ -18,9 +18,9 @@ func FooterExitHint(width int, inSession bool, wheelScroll bool) string {
 	}
 	var hint string
 	if inSession {
-		hint = "Ctrl+C interrupt · quit or exit · ↑↓ scroll · Ctrl+Y yolo · Ctrl+T switch"
+		hint = "Ctrl+C interrupt · quit or exit · ↑↓ scroll · Ctrl+Y yolo"
 	} else {
-		hint = "Ctrl+C exit · quit or exit · ↑↓ scroll · Ctrl+Y yolo · Ctrl+T switch"
+		hint = "Ctrl+C exit · quit or exit · ↑↓ scroll · Ctrl+Y yolo"
 	}
 	lines := WrapDisplayWidth(hint, width)
 	if len(lines) == 0 {

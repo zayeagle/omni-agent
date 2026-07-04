@@ -12,12 +12,6 @@ import (
 //	Layer 2 (Context): Enriches with session history + project knowledge.
 //	Layer 3 (LLM): Only when layers 1+2 are inconclusive.
 
-// intentSignal represents a single classification signal with weight.
-type intentSignal struct {
-	name   string
-	weight float64
-}
-
 // FunnelResult captures the classification decision and confidence.
 type FunnelResult struct {
 	Intent     IntentClass
@@ -34,6 +28,16 @@ const (
 // ClassifyWithFunnel applies the 3-layer funnel to determine intent.
 // Returns early at any layer that reaches high confidence, saving LLM tokens.
 func (a *Agent) ClassifyWithFunnel(instruction string) FunnelResult {
+	if isConversationalIntent(instruction) {
+		reason := "conversational"
+		if isMetaOrCapabilityQuestion(instruction) {
+			reason = "capability/meta question"
+		} else if isHypotheticalConsultation(instruction) {
+			reason = "hypothetical consultation"
+		}
+		return FunnelResult{Intent: IntentChat, Confidence: confidenceHigh, Layer: 1, Reason: reason}
+	}
+
 	// Layer 1: Rule-based multi-signal scoring
 	result := classifyByRules(instruction)
 	if result.Confidence >= confidenceHigh {
@@ -85,91 +89,41 @@ func classifyByRules(instruction string) FunnelResult {
 	if s == "" {
 		return FunnelResult{Intent: IntentChat, Confidence: 1.0, Layer: 1, Reason: "empty"}
 	}
-	lower := strings.ToLower(s)
-	runeLen := utf8.RuneCountInString(s)
 
 	// Pure greetings — high confidence
 	if isPureGreeting(s) {
 		return FunnelResult{Intent: IntentChat, Confidence: 1.0, Layer: 1, Reason: "greeting"}
 	}
 
-	var codeScore, chatScore float64
-
-	// Signal group: action verbs (strong code indicators)
-	actionVerbs := []struct {
-		pattern string
-		weight  float64
-	}{
-		{"implement", 0.4}, {"create ", 0.3}, {"fix ", 0.4}, {"refactor", 0.4},
-		{"debug", 0.35}, {"build", 0.3}, {"write ", 0.3}, {"add ", 0.25},
-		{"update ", 0.25}, {"modify", 0.3}, {"delete ", 0.3}, {"remove ", 0.25},
-		{"deploy", 0.3}, {"compile", 0.35}, {"install", 0.25},
-		{"实现", 0.4}, {"修改", 0.3}, {"创建", 0.3}, {"删除", 0.3},
-		{"修复", 0.4}, {"重构", 0.4}, {"编译", 0.35}, {"构建", 0.3},
-		{"完成", 0.25}, {"优化", 0.3}, {"配置", 0.25},
-	}
-	for _, av := range actionVerbs {
-		if strings.Contains(lower, av.pattern) {
-			codeScore += av.weight
-		}
+	if isMetaOrCapabilityQuestion(s) || isHypotheticalConsultation(s) {
+		return FunnelResult{Intent: IntentChat, Confidence: confidenceHigh, Layer: 1, Reason: "meta/hypothetical question"}
 	}
 
-	// Signal group: file/code references
-	codeRefs := []struct {
-		pattern string
-		weight  float64
-	}{
-		{".go", 0.3}, {".ts", 0.3}, {".py", 0.3}, {".js", 0.3},
-		{".java", 0.3}, {".rs", 0.3}, {".md", 0.15},
-		{"function", 0.2}, {"class ", 0.2}, {"module", 0.2},
-		{"package", 0.2}, {"interface", 0.2}, {"struct", 0.2},
-		{"文件", 0.2}, {"函数", 0.2}, {"代码", 0.2}, {"接口", 0.2},
-	}
-	for _, cr := range codeRefs {
-		if strings.Contains(lower, cr.pattern) {
-			codeScore += cr.weight
-		}
-	}
-
-	// Signal group: chat indicators
-	chatIndicators := []struct {
-		pattern string
-		weight  float64
-	}{
-		{"what is", 0.35}, {"what are", 0.35}, {"explain", 0.4},
-		{"why ", 0.3}, {"how does", 0.35}, {"tell me", 0.35},
-		{"describe", 0.35}, {"什么是", 0.35}, {"为什么", 0.3},
-		{"解释", 0.4}, {"怎么样", 0.25}, {"区别", 0.3},
-	}
-	for _, ci := range chatIndicators {
-		if strings.Contains(lower, ci.pattern) {
-			chatScore += ci.weight
-		}
-	}
-
-	// Length signal: very short inputs lean toward chat
-	if runeLen <= 8 {
-		chatScore += 0.2
-	}
-
-	// Question mark without code verbs leans chat
-	if (strings.Contains(s, "?") || strings.Contains(s, "？")) && codeScore < 0.3 {
-		chatScore += 0.25
-	}
+	sig := analyzeIntentSignals(s)
+	codeScore, chatScore := sig.CodeActionScore, sig.ChatScore
 
 	// Determine result
-	if codeScore >= 0.6 {
+	if isImperativeCodeRequest(s) && codeScore >= 0.35 {
+		return FunnelResult{Intent: IntentCodeMod, Confidence: min64(codeScore+0.2, 1.0), Layer: 1, Reason: "imperative code request"}
+	}
+	if codeScore >= 0.6 && !sig.QuestionForm {
 		return FunnelResult{Intent: IntentCodeMod, Confidence: min64(codeScore, 1.0), Layer: 1, Reason: "multi-signal code"}
 	}
-	if chatScore >= 0.5 && codeScore < 0.3 {
+	if chatScore >= 0.5 && codeScore < 0.35 {
 		return FunnelResult{Intent: IntentChat, Confidence: min64(chatScore, 1.0), Layer: 1, Reason: "multi-signal chat"}
+	}
+	if sig.QuestionForm && !sig.Imperative {
+		return FunnelResult{Intent: IntentChat, Confidence: 0.75, Layer: 1, Reason: "question form without imperative"}
 	}
 
 	// Low confidence — needs context or LLM
-	if codeScore > chatScore {
-		return FunnelResult{Intent: IntentCodeMod, Confidence: 0.5, Layer: 1, Reason: "weak code signal"}
+	if codeScore > chatScore && sig.Imperative {
+		return FunnelResult{Intent: IntentCodeMod, Confidence: 0.55, Layer: 1, Reason: "weak code signal"}
 	}
-	return FunnelResult{Intent: IntentChat, Confidence: 0.4, Layer: 1, Reason: "ambiguous"}
+	if hasConflictingIntentSignals(s) {
+		return FunnelResult{Intent: IntentChat, Confidence: 0.55, Layer: 1, Reason: "conflicting signals → chat default"}
+	}
+	return FunnelResult{Intent: IntentChat, Confidence: 0.45, Layer: 1, Reason: "ambiguous → chat default"}
 }
 
 // classifyWithContext uses session history to disambiguate.
@@ -177,21 +131,24 @@ func (a *Agent) classifyWithContext(instruction string, ruleResult FunnelResult)
 	result := ruleResult
 	result.Layer = 2
 
-	// If session already has code activity, bias toward code
+	// Prior code sessions must not override conversational intent.
+	if ruleResult.Intent == IntentChat || isConversationalIntent(instruction) || hasConflictingIntentSignals(instruction) {
+		result.Intent = IntentChat
+		result.Confidence = confidenceHigh
+		result.Reason = ruleResult.Reason + " + protected chat"
+		return result
+	}
+
+	// Context may boost confidence for ongoing code work, never flip chat → code.
 	if a.hasPriorCodeActivity() {
-		if result.Intent == IntentCodeMod {
+		if result.Intent == IntentCodeMod && isImperativeCodeRequest(instruction) {
 			result.Confidence = min64(result.Confidence+0.25, 1.0)
 			result.Reason += " + prior code activity"
-		} else if result.Confidence < 0.7 {
-			// Ambiguous but has code context → likely follow-up code request
-			result.Intent = IntentCodeMod
-			result.Confidence = 0.7
-			result.Reason = "context: prior code activity biases toward code"
 		}
 	}
 
-	// If output dir is set, user is in a project → code work
-	if a.outputDir != "" && result.Intent != IntentChat {
+	// Active project boosts code confidence only when the request is imperative.
+	if a.outputDir != "" && result.Intent == IntentCodeMod && isImperativeCodeRequest(instruction) {
 		result.Confidence = min64(result.Confidence+0.15, 1.0)
 		result.Reason += " + active project"
 	}

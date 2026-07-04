@@ -31,7 +31,8 @@ func TestCompletionPanelInsideScrollSuffix(t *testing.T) {
 }
 
 func TestTaskPanelAndCompletionLogNoDuplicateTasks(t *testing.T) {
-	m := &model{width: 100, height: 30, turns: components.NewTurnList(8)}
+	setActiveBackend(BackendTView)
+	m := &model{width: 100, height: 30, turns: components.NewTurnList(8), input: components.NewInputLine()}
 	m.turns.AddTurn(1, "build snake")
 	turn := m.turns.LastTurn()
 	turn.Tasks = []*components.TaskEntry{
@@ -40,13 +41,14 @@ func TestTaskPanelAndCompletionLogNoDuplicateTasks(t *testing.T) {
 	}
 	turn.SetCompletionReport("", "", "", false, 0, 2, true, "incomplete")
 
-	ex := m.scrollExtras()
-	joined := strings.Join(m.tviewScrollSuffix(ex), "\n")
-	if strings.Count(joined, "To-dos") != 1 {
-		t.Fatalf("expected exactly one To-dos block, got:\n%s", joined)
+	layout := m.computeTViewBandLayout()
+	band := m.buildTViewContentBand(layout.scrollH, m.layoutWidth())
+	plain := stripTViewTags(strings.Join(band, "\n"))
+	if strings.Count(plain, "To-dos") != 1 {
+		t.Fatalf("expected exactly one To-dos block, got:\n%s", plain)
 	}
-	if !strings.Contains(joined, "Task incomplete") {
-		t.Fatalf("expected incomplete log, got:\n%s", joined)
+	if !strings.Contains(plain, "Task incomplete") {
+		t.Fatalf("expected incomplete log, got:\n%s", plain)
 	}
 }
 

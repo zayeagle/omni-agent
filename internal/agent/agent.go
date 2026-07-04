@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"github.com/zayeagle/omnidev-agent/internal/llm"
+	"github.com/zayeagle/omnidev-agent/internal/memory"
 	"github.com/zayeagle/omnidev-agent/internal/mcp"
+	"github.com/zayeagle/omnidev-agent/internal/observability"
 	"github.com/zayeagle/omnidev-agent/internal/permissions"
 	"github.com/zayeagle/omnidev-agent/internal/runlog"
 	"github.com/zayeagle/omnidev-agent/internal/session"
@@ -100,6 +102,11 @@ type Agent struct {
 	exitGateVerified      bool
 	lastAcceptanceStatuses []CriterionStatus
 	lastVerifySummary     string
+	memory                *memory.Manager
+	observer              *observability.Observer
+	taskQueue             *TaskQueueStore
+	pipelineRunner        *PipelineRunner
+	queueJobID            string
 }
 
 func New(provider llm.Provider, permChecker *permissions.Checker, toolbox *tools.Registry, sess *session.Session) *Agent {
@@ -158,6 +165,10 @@ func (a *Agent) SetMCPManager(m *mcp.Manager)              { a.mcpManager = m }
 func (a *Agent) MCPManager() *mcp.Manager                  { return a.mcpManager }
 
 func (a *Agent) SetRunLog(l *runlog.Logger) { a.runLog = l }
+func (a *Agent) SetMemory(m *memory.Manager)              { a.memory = m }
+func (a *Agent) SetObserver(o *observability.Observer)    { a.observer = o }
+func (a *Agent) SetTaskQueue(q *TaskQueueStore)          { a.taskQueue = q }
+func (a *Agent) SetPipelineRunner(r *PipelineRunner)     { a.pipelineRunner = r }
 
 func (a *Agent) RunLogPath() string {
 	if l := a.sharedRunLog(); l != nil {

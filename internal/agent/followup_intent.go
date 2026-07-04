@@ -39,6 +39,9 @@ func ClassifyFollowUpIntent(followUp string) FollowUpMode {
 	if s == "" {
 		return FollowUpContinue
 	}
+	if isConversationalIntent(s) || (looksLikeSimpleChat(s) && !looksLikeTaskQuestion(s)) {
+		return FollowUpReplanFull
+	}
 	lower := strings.ToLower(s)
 
 	if matchesAny(lower, forceReplanPhrases) {

@@ -1,12 +1,7 @@
 package tui
 
-import (
-	"os"
+import "os"
 
-	"github.com/gdamore/tcell/v2"
-)
-
-// ensureTermEnv fixes missing/dumb TERM before tcell terminfo lookup (common in CI/WSL misconfig).
 func ensureTermEnv() {
 	switch os.Getenv("TERM") {
 	case "", "dumb", "unknown":
@@ -20,18 +15,7 @@ func needsStdioTTY() bool {
 	return inWSL() || inIntegratedTerminal()
 }
 
-// openTViewScreen returns a custom screen when OMNIDEV_TUI_TTY=stdio (optional WSL workaround).
-// Default: let tview create the screen inside Run().
-func openTViewScreen() (tcell.Screen, error) {
-	if os.Getenv("OMNIDEV_TUI_TTY") != "stdio" {
-		return nil, os.ErrInvalid
-	}
-	tty, err := tcell.NewStdIoTty()
-	if err != nil {
-		return nil, err
-	}
-	return tcell.NewTerminfoScreenFromTty(tty)
-}
+// openTViewScreen is implemented per-OS (see tview_screen_unix.go / tview_screen_windows.go).
 
 // seedTerminalSize reads the real TTY size before the first draw (WSL/conpty safe).
 func seedTerminalSize() (int, int) {

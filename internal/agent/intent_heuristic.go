@@ -52,13 +52,124 @@ func (a *Agent) hasPriorCodeActivity() bool {
 	return userTurns > 1
 }
 
+// isInformationalQuestion reports factual Q&A (weather, definitions, etc.) with no code-work intent.
+func isInformationalQuestion(instruction string) bool {
+	if isMetaOrCapabilityQuestion(instruction) || isHypotheticalConsultation(instruction) {
+		return true
+	}
+	s := strings.TrimSpace(instruction)
+	if s == "" || len([]rune(s)) > 160 {
+		return false
+	}
+	if looksLikeTaskQuestion(instruction) {
+		return false
+	}
+	if isImperativePhrase(instruction) && hasStrongCodeActionSignals(instruction) {
+		return false
+	}
+	lower := strings.ToLower(s)
+
+	infoTopics := []string{
+		"天气", "weather", "temperature", "forecast", "气温", "下雨", "下雪",
+		"新闻", "news", "股价", "汇率", "翻译", "translate", "meaning of",
+	}
+	for _, t := range infoTopics {
+		if strings.Contains(lower, t) {
+			return true
+		}
+	}
+
+	questionWords := []string{
+		"如何", "什么", "哪些", "哪个", "哪里", "哪儿", "谁", "多少", "几个", "为何", "为什么",
+		"是否", "能不能", "可不可以", "what is", "what are", "how does", "how do",
+		"why ", "who ", "where ", "when ", "tell me", "explain",
+	}
+	for _, w := range questionWords {
+		if strings.Contains(lower, w) {
+			return true
+		}
+	}
+
+	if strings.Contains(s, "?") || strings.Contains(s, "？") {
+		if len([]rune(s)) <= 64 {
+			return true
+		}
+	}
+	return false
+}
+
+// isTopicShift reports when a new user message is unrelated to an in-progress checkpoint task.
+func isTopicShift(original, newInstr string) bool {
+	original = strings.TrimSpace(original)
+	newInstr = strings.TrimSpace(newInstr)
+	if original == "" || newInstr == "" {
+		return false
+	}
+	if isObviousContinue(newInstr) {
+		return false
+	}
+	if isInformationalQuestion(newInstr) || isConversationalIntent(newInstr) {
+		return true
+	}
+	if isImperativeCodeRequest(newInstr) && isImperativeCodeRequest(original) {
+		return false
+	}
+	return !instructionsShareTopic(original, newInstr)
+}
+
+// instructionsShareTopic is a cheap overlap check for follow-up vs new topic.
+func instructionsShareTopic(a, b string) bool {
+	tokensA := topicTokens(a)
+	tokensB := topicTokens(b)
+	if len(tokensA) == 0 || len(tokensB) == 0 {
+		return false
+	}
+	for t := range tokensA {
+		if tokensB[t] {
+			return true
+		}
+	}
+	return false
+}
+
+func topicTokens(s string) map[string]bool {
+	s = strings.ToLower(strings.TrimSpace(s))
+	out := make(map[string]bool)
+	for _, w := range strings.FieldsFunc(s, func(r rune) bool {
+		return r == ' ' || r == '\t' || r == '\n' || r == '，' || r == '。' || r == '？' || r == '?' || r == '、'
+	}) {
+		if len([]rune(w)) < 2 {
+			continue
+		}
+		if w == "the" || w == "一个" || w == "简单" || w == "完成" {
+			continue
+		}
+		out[w] = true
+	}
+	return out
+}
+
+// clearActiveCheckpoint removes a stale on-disk checkpoint (e.g. user switched to chat).
+func (a *Agent) clearActiveCheckpoint() {
+	if a.cpStore != nil {
+		a.cpStore.Clear()
+	}
+	a.clearCheckpointSnap()
+}
+
 // looksLikeSimpleChat detects clearly conversational input (strict — avoids false chat on tasks).
 func looksLikeSimpleChat(instruction string) bool {
+	if isMetaOrCapabilityQuestion(instruction) || isHypotheticalConsultation(instruction) {
+		return true
+	}
+	if isInformationalQuestion(instruction) {
+		return true
+	}
 	s := strings.TrimSpace(instruction)
 	if s == "" || len([]rune(s)) > 120 {
 		return false
 	}
-	if looksLikeCodeMod(instruction) {
+	if isImperativeCodeRequest(instruction) {
 		return false
 	}
 	if isPureGreeting(s) {
@@ -69,7 +180,7 @@ func looksLikeSimpleChat(instruction string) bool {
 	chatOpeners := []string{
 		"hello", "hi ", "hi,", "thanks", "thank you", "what is", "what are",
 		"explain", "why ", "how does", "how do", "tell me about", "describe",
-		"你好", "谢谢", "什么是", "解释", "为什么", "怎么样",
+		"你好", "谢谢", "什么是", "解释", "为什么", "怎么样", "如何", "什么", "哪里",
 	}
 	for _, o := range chatOpeners {
 		if strings.HasPrefix(lower, o) {
@@ -105,27 +216,7 @@ func looksLikeTaskQuestion(instruction string) bool {
 
 // looksLikeCodeMod detects code-change intent without an LLM call.
 func looksLikeCodeMod(instruction string) bool {
-	lower := strings.ToLower(strings.TrimSpace(instruction))
-	if lower == "" {
-		return false
-	}
-	if looksLikeTaskQuestion(instruction) {
-		return true
-	}
-	codeHints := []string{
-		"fix", "implement", "create", "delete", "refactor", "debug", "build", "write",
-		"add ", "update ", "modify", "change", "rename", "move ", "compile", "binary",
-		"file", "code", "function", "class", "module", "test", "deploy", "run ",
-		".go", ".ts", ".py", ".js", ".java", ".rs", ".md",
-		"实现", "修改", "创建", "删除", "重构", "调试", "文件", "函数", "代码", "编写", "修复",
-		"编译", "构建", "检查", "验证", "打包", "二进制", "安装", "配置", "完成",
-	}
-	for _, hint := range codeHints {
-		if strings.Contains(lower, hint) {
-			return true
-		}
-	}
-	return false
+	return isImperativeCodeRequest(instruction)
 }
 
 // looksSimpleTask detects obvious multi-step phrasing (diagnostics / future use).
