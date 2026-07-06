@@ -1,0 +1,2 @@
+{"timestamp":"2026-07-06T08:55:00+08:00","role":"user","content":"默认不限次数，但是，若连续 3 次 出现完全相同的失败，要提前停止","source":"cursor"}
+{"timestamp":"2026-07-06T08:56:00+08:00","role":"assistant","content":"验收恢复默认改为不限：defaultMaxAcceptanceCycles=0、config max_acceptance_recovery_cycles=0；driveUntilAccepted 仅在配置正数时 cap cycle；acceptanceStallThreshold=3 不变。移除 main 将 0 膨胀为 10 的逻辑。go test ./... 全绿。","tool_calls":["loop_budget.go","acceptance_recovery.go","config.go","main.go","layers.go","docs/configuration-guide.md",".omnidev-agent.json.sample"],"source":"cursor"}

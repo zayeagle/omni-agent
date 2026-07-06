@@ -24,6 +24,7 @@ func (a *Agent) driveUntilAccepted(ctx context.Context, msgCh chan<- tea.Msg, in
 	}
 
 	maxCycles := a.effectiveMaxAcceptanceCycles()
+	unlimitedCycles := a.acceptanceCyclesUnlimited()
 	acceptTurns := a.effectiveAcceptanceMaxTurns()
 
 	var lastStatuses []CriterionStatus
@@ -31,7 +32,7 @@ func (a *Agent) driveUntilAccepted(ctx context.Context, msgCh chan<- tea.Msg, in
 	var lastFailKey string
 	stallCount := 0
 
-	for cycle := 0; cycle < maxCycles; cycle++ {
+	for cycle := 0; unlimitedCycles || cycle < maxCycles; cycle++ {
 		if a.state == StateError {
 			return lastStatuses, false
 		}
@@ -62,7 +63,7 @@ func (a *Agent) driveUntilAccepted(ctx context.Context, msgCh chan<- tea.Msg, in
 			return upgraded, true
 		}
 		report := formatAcceptanceReport(statuses, mech)
-		a.logRun("acceptance", "failed cycle=%d/%d report:\n%s", cycle+1, maxCycles, report)
+		a.logRun("acceptance", "failed cycle=%s report:\n%s", formatTurnCounter(cycle+1, maxCycles), report)
 		msgCh <- StreamChunkMsg{Content: report, Done: true}
 
 		failKey := acceptanceFailureKey(statuses, mech)
@@ -101,16 +102,19 @@ func (a *Agent) driveUntilAccepted(ctx context.Context, msgCh chan<- tea.Msg, in
 		}
 	}
 
-	report := formatAcceptanceReport(lastStatuses, lastMech)
-	limitMsg := fmt.Sprintf("[ACCEPTANCE] Max recovery cycles reached (%d/%d) — still not passing.", maxCycles, maxCycles)
-	msgCh <- StreamChunkMsg{Content: report + "\n\n" + limitMsg, Done: true}
-	summary := a.BuildSessionSummary(ctx, SessionOutcomeFailed, limitMsg, results, lastStatuses)
-	if summary != "" {
-		msgCh <- StreamChunkMsg{Content: summary, Done: true}
+	if !unlimitedCycles {
+		report := formatAcceptanceReport(lastStatuses, lastMech)
+		limitMsg := fmt.Sprintf("[ACCEPTANCE] Max recovery cycles reached (%d/%d) — still not passing.", maxCycles, maxCycles)
+		msgCh <- StreamChunkMsg{Content: report + "\n\n" + limitMsg, Done: true}
+		summary := a.BuildSessionSummary(ctx, SessionOutcomeFailed, limitMsg, results, lastStatuses)
+		if summary != "" {
+			msgCh <- StreamChunkMsg{Content: summary, Done: true}
+		}
+		a.logRun("acceptance", "max recovery cycles exhausted (%d)", maxCycles)
+		statuses, accepted := a.runFinalAcceptanceGate(ctx, msgCh, instruction, results)
+		return statuses, accepted && allCriteriaMet(statuses)
 	}
-	a.logRun("acceptance", "max recovery cycles exhausted (%d)", maxCycles)
-	statuses, accepted := a.runFinalAcceptanceGate(ctx, msgCh, instruction, results)
-	return statuses, accepted && allCriteriaMet(statuses)
+	return lastStatuses, false
 }
 
 func acceptanceFailureKey(statuses []CriterionStatus, mech mechanicalVerifyResult) string {

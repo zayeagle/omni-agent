@@ -18,7 +18,7 @@ type Config struct {
 	Timeout     int     `json:"timeout"` // seconds; 0 = unlimited (default)
 	MaxTurns    int     `json:"max_turns"` // default 0 (unlimited); positive = cap; -1 = unlimited
 	// Acceptance recovery (separate budget from implement max_turns)
-	MaxAcceptanceRecoveryCycles int `json:"max_acceptance_recovery_cycles"` // default 5
+	MaxAcceptanceRecoveryCycles int `json:"max_acceptance_recovery_cycles"` // default 0 (unlimited); positive = cap
 	AcceptanceMaxTurns            int `json:"acceptance_max_turns"`           // per recovery cycle; default 0 (unlimited)
 	LogLevel    string  `json:"log_level"`
 	SessionDir  string  `json:"session_dir"` // omnidev-agent runtime snapshots → .ai_history/sessions/
@@ -98,7 +98,7 @@ func Default() *Config {
 		Model:    "gpt-4",
 		Timeout:  0,
 	MaxTurns: 0,
-	MaxAcceptanceRecoveryCycles: 5,
+	MaxAcceptanceRecoveryCycles: 0,
 	AcceptanceMaxTurns:          0,
 		LogLevel: "info",
 		SessionDir:                 ".ai_history/sessions/",

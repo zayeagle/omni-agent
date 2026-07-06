@@ -7,6 +7,9 @@ func TestEffectiveAcceptanceLimitsDefaults(t *testing.T) {
 	if a.effectiveMaxAcceptanceCycles() != defaultMaxAcceptanceCycles {
 		t.Fatalf("cycles=%d want %d", a.effectiveMaxAcceptanceCycles(), defaultMaxAcceptanceCycles)
 	}
+	if !a.acceptanceCyclesUnlimited() {
+		t.Fatal("default acceptance recovery cycles should be unlimited")
+	}
 	if a.effectiveAcceptanceMaxTurns() != defaultAcceptanceMaxTurns {
 		t.Fatalf("turns=%d want %d", a.effectiveAcceptanceMaxTurns(), defaultAcceptanceMaxTurns)
 	}

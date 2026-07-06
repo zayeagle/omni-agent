@@ -141,6 +141,7 @@ The sample `.omnidev-agent.json.sample` is committed; generated configs are giti
 | `sub_agent_timeout` | `OMNIDEV_SUB_AGENT_TIMEOUT` | `0` (unlimited) | Sub-task timeout (seconds); `0` = no wall-clock limit |
 | `sub_agent_max_turns` | `OMNIDEV_SUB_AGENT_MAX_TURNS` | `0` (unlimited) | Max LLM↔tool turns per sub-agent; `0` or `-1` = unlimited |
 | `acceptance_max_turns` | `OMNIDEV_ACCEPTANCE_MAX_TURNS` | `0` (unlimited) | Max LLM↔tool turns per acceptance recovery cycle; `0` or `-1` = unlimited |
+| `max_acceptance_recovery_cycles` | `OMNIDEV_MAX_ACCEPTANCE_CYCLES` | `0` (unlimited) | Max acceptance recovery cycles after tasks finish; `0` = unlimited (stops after 3 identical failures) |
 | `sub_agent_max_retries` | `OMNIDEV_SUB_AGENT_MAX_RETRIES` | `0` | Re-run a failed sub-task up to N extra times |
 | `llm_max_retries` | `OMNIDEV_LLM_MAX_RETRIES` | `3` | LLM API retries after the first attempt (4 calls total) |
 | `llm_retry_backoff_sec` | `OMNIDEV_LLM_RETRY_BACKOFF_SEC` | `1,2,4` | Seconds to wait before each LLM retry (comma-separated) |
@@ -172,7 +173,7 @@ These settings control how the agent recovers from transient failures and when i
 | **LLM API** | `llm_max_retries`, `llm_retry_backoff_sec` | On network/5xx errors, retry up to 3 times with 1s / 2s / 4s backoff. 4xx errors are not retried. Set `llm_max_retries` to `0` for a single attempt. |
 | **Main agent loop** | `max_turns` | Unlimited by default (`0`). Set a positive value to cap LLM ↔ tool rounds per user turn. Tool failures are fed back within this budget (not a separate retry counter). |
 | **Sub-agent** | `sub_agent_max_turns`, `sub_agent_timeout` | Each parallel sub-task uses `sub_agent_max_turns` (default `0` = unlimited); `sub_agent_timeout: 0` = unlimited wall-clock. |
-| **Acceptance recovery** | `acceptance_max_turns` | Per recovery cycle turn budget (default `0` = unlimited). Separate from `max_turns`. |
+| **Acceptance recovery** | `max_acceptance_recovery_cycles`, `acceptance_max_turns` | Recovery cycles default `0` (unlimited); stops early after 3 identical failures. Per-cycle LLM turns default `0` (unlimited). Set positive values to cap either budget. |
 | **Sub-task failure** | `sub_agent_max_retries` | When a sub-task exits with error, re-run it from scratch up to N additional times (`0` = no retry). |
 | **Permission denials** | `max_consecutive_tool_denials` | Abort after 3 consecutive turns where the user denied tool operations. Set to `0` to disable this guard. |
 

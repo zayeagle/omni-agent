@@ -112,14 +112,7 @@ func main() {
 	}
 	a.SetMaxTurns(config.NormalizeTurnLimit(cfg.MaxTurns))
 	if cfg.MaxAcceptanceRecoveryCycles > 0 || cfg.AcceptanceMaxTurns > 0 {
-		cycles, turns := cfg.MaxAcceptanceRecoveryCycles, cfg.AcceptanceMaxTurns
-		if cycles <= 0 {
-			cycles = 10
-		}
-		if turns <= 0 {
-			turns = 10
-		}
-		a.SetAcceptanceLimits(cycles, turns)
+		a.SetAcceptanceLimits(cfg.MaxAcceptanceRecoveryCycles, cfg.AcceptanceMaxTurns)
 	}
 	retryCfg := cfg.LLMRetryConfig()
 	a.SetRetryConfig(retryCfg)

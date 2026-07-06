@@ -16,6 +16,8 @@
   "max_parallel": 4,
   "sub_agent_timeout": 0,
   "sub_agent_max_turns": 0,
+  "max_acceptance_recovery_cycles": 0,
+  "acceptance_max_turns": 0,
   "sub_agent_max_retries": 0,
   "tool_spool_dir": ".ai_history/tool_spool/",
   "guard_analysis_max_chars": 4000,

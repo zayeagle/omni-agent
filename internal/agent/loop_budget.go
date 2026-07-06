@@ -11,7 +11,7 @@ const (
 )
 
 const (
-	defaultMaxAcceptanceCycles = 5
+	defaultMaxAcceptanceCycles = 0 // 0 = unlimited recovery cycles; stall detection still applies
 	defaultAcceptanceMaxTurns  = 0
 	defaultMaxExitGateNudges   = 3
 )
@@ -24,6 +24,10 @@ func (a *Agent) SetAcceptanceLimits(maxCycles, turnsPerCycle int) {
 	if turnsPerCycle > 0 {
 		a.acceptanceMaxTurns = turnsPerCycle
 	}
+}
+
+func (a *Agent) acceptanceCyclesUnlimited() bool {
+	return a.effectiveMaxAcceptanceCycles() <= 0
 }
 
 func (a *Agent) effectiveMaxAcceptanceCycles() int {

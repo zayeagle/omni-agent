@@ -157,7 +157,7 @@ func mergeEnv(dst *Config) {
 		}
 	}
 	if v := os.Getenv("OMNIDEV_MAX_ACCEPTANCE_CYCLES"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
 			dst.MaxAcceptanceRecoveryCycles = n
 		}
 	}
